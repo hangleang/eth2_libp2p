@@ -279,8 +279,9 @@ mod tests {
     fn test_next_fork_digest_zero_after_runtime_transition_to_last_fork() {
         let chain_config = make_chain_config();
         let genesis_root = H256::zero();
-        // Start at the last regular fork, which `rapid_upgrade` schedules before the BPO forks
-        let last_phase = Phase::last().expect("there is at least one phase");
+        // Start at the last regular fork, which `rapid_upgrade` schedules before the BPO forks.
+        // It does not schedule PQ.
+        let last_phase = Phase::Pq.previous().expect("PQ is not the first phase");
         let last_fork_slot =
             misc::compute_start_slot_at_epoch::<Mainnet>(chain_config.fork_epoch(last_phase) + 1)
                 .saturating_sub(1);

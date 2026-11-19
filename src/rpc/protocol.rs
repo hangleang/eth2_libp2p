@@ -135,7 +135,8 @@ fn rpc_light_client_updates_by_range_limits_by_fork<P: Preset>(current_fork: Pha
         | Phase::Electra
         | Phase::Fulu
         | Phase::Gloas
-        | Phase::Heze => RpcLimits::new(
+        | Phase::Heze
+        | Phase::Pq => RpcLimits::new(
             altair_fixed_len,
             altair_fixed_len + P::MaxExtraDataBytes::USIZE * u8::SIZE.get(),
         ),
@@ -153,7 +154,8 @@ fn rpc_light_client_finality_update_limits_by_fork<P: Preset>(current_fork: Phas
         | Phase::Electra
         | Phase::Fulu
         | Phase::Gloas
-        | Phase::Heze => RpcLimits::new(
+        | Phase::Heze
+        | Phase::Pq => RpcLimits::new(
             altair_fixed_len,
             altair_fixed_len + P::MaxExtraDataBytes::USIZE * u8::SIZE.get(),
         ),
@@ -171,7 +173,8 @@ fn rpc_light_client_optimistic_update_limits_by_fork<P: Preset>(current_fork: Ph
         | Phase::Electra
         | Phase::Fulu
         | Phase::Gloas
-        | Phase::Heze => RpcLimits::new(
+        | Phase::Heze
+        | Phase::Pq => RpcLimits::new(
             altair_fixed_len,
             altair_fixed_len + P::MaxExtraDataBytes::USIZE * u8::SIZE.get(),
         ),
@@ -189,7 +192,8 @@ fn rpc_light_client_bootstrap_limits_by_fork<P: Preset>(current_fork: Phase) -> 
         | Phase::Electra
         | Phase::Fulu
         | Phase::Gloas
-        | Phase::Heze => RpcLimits::new(
+        | Phase::Heze
+        | Phase::Pq => RpcLimits::new(
             altair_fixed_len,
             altair_fixed_len + P::MaxExtraDataBytes::USIZE * u8::SIZE.get(),
         ),

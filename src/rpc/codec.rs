@@ -36,6 +36,7 @@ use types::{
     heze::containers::SignedBeaconBlock as HezeSignedBeaconBlock,
     nonstandard::Phase,
     phase0::{containers::SignedBeaconBlock as Phase0SignedBeaconBlock, primitives::ForkDigest},
+    pq::containers::SignedBeaconBlock as PqSignedBeaconBlock,
     preset::Preset,
 };
 
@@ -736,11 +737,16 @@ fn handle_rpc_response<P: Preset>(
             SignedBeaconBlock::Phase0(Phase0SignedBeaconBlock::from_ssz_default(decoded_buffer)?),
         )))),
         SupportedProtocol::BlobsByRangeV1 => match fork_name {
-            Some(Phase::Deneb | Phase::Electra | Phase::Fulu | Phase::Gloas | Phase::Heze) => {
-                Ok(Some(RpcSuccessResponse::BlobsByRange(Arc::new(
-                    BlobSidecar::from_ssz_default(decoded_buffer)?,
-                ))))
-            }
+            Some(
+                Phase::Deneb
+                | Phase::Electra
+                | Phase::Fulu
+                | Phase::Gloas
+                | Phase::Heze
+                | Phase::Pq,
+            ) => Ok(Some(RpcSuccessResponse::BlobsByRange(Arc::new(
+                BlobSidecar::from_ssz_default(decoded_buffer)?,
+            )))),
             Some(Phase::Phase0 | Phase::Altair | Phase::Bellatrix | Phase::Capella) => {
                 Err(RPCError::ErrorResponse(
                     RpcErrorResponse::InvalidRequest,
@@ -756,11 +762,16 @@ fn handle_rpc_response<P: Preset>(
             )),
         },
         SupportedProtocol::BlobsByRootV1 => match fork_name {
-            Some(Phase::Deneb | Phase::Electra | Phase::Fulu | Phase::Gloas | Phase::Heze) => {
-                Ok(Some(RpcSuccessResponse::BlobsByRoot(Arc::new(
-                    BlobSidecar::from_ssz_default(decoded_buffer)?,
-                ))))
-            }
+            Some(
+                Phase::Deneb
+                | Phase::Electra
+                | Phase::Fulu
+                | Phase::Gloas
+                | Phase::Heze
+                | Phase::Pq,
+            ) => Ok(Some(RpcSuccessResponse::BlobsByRoot(Arc::new(
+                BlobSidecar::from_ssz_default(decoded_buffer)?,
+            )))),
             Some(Phase::Phase0 | Phase::Altair | Phase::Bellatrix | Phase::Capella) => {
                 Err(RPCError::ErrorResponse(
                     RpcErrorResponse::InvalidRequest,
@@ -776,9 +787,11 @@ fn handle_rpc_response<P: Preset>(
             )),
         },
         SupportedProtocol::DataColumnsByRootV1 => match fork_name {
-            Some(Phase::Gloas | Phase::Heze) => Ok(Some(RpcSuccessResponse::DataColumnsByRoot(
-                Arc::new(GloasDataColumnSidecar::from_ssz_default(decoded_buffer)?.into()),
-            ))),
+            Some(Phase::Gloas | Phase::Heze | Phase::Pq) => {
+                Ok(Some(RpcSuccessResponse::DataColumnsByRoot(Arc::new(
+                    GloasDataColumnSidecar::from_ssz_default(decoded_buffer)?.into(),
+                ))))
+            }
             Some(Phase::Fulu) => Ok(Some(RpcSuccessResponse::DataColumnsByRoot(Arc::new(
                 FuluDataColumnSidecar::from_ssz_default(decoded_buffer)?.into(),
             )))),
@@ -802,9 +815,11 @@ fn handle_rpc_response<P: Preset>(
             )),
         },
         SupportedProtocol::DataColumnsByRangeV1 => match fork_name {
-            Some(Phase::Gloas | Phase::Heze) => Ok(Some(RpcSuccessResponse::DataColumnsByRange(
-                Arc::new(GloasDataColumnSidecar::from_ssz_default(decoded_buffer)?.into()),
-            ))),
+            Some(Phase::Gloas | Phase::Heze | Phase::Pq) => {
+                Ok(Some(RpcSuccessResponse::DataColumnsByRange(Arc::new(
+                    GloasDataColumnSidecar::from_ssz_default(decoded_buffer)?.into(),
+                ))))
+            }
             Some(Phase::Fulu) => Ok(Some(RpcSuccessResponse::DataColumnsByRange(Arc::new(
                 FuluDataColumnSidecar::from_ssz_default(decoded_buffer)?.into(),
             )))),
@@ -845,6 +860,11 @@ fn handle_rpc_response<P: Preset>(
                 RpcErrorResponse::InvalidRequest,
                 "Invalid fork name for execution payload envelopes by range".to_string(),
             )),
+            // TODO(PQ): Decode PQ execution payload envelopes.
+            Some(Phase::Pq) => Err(RPCError::ErrorResponse(
+                RpcErrorResponse::InvalidRequest,
+                "PQ execution payload envelopes are not supported yet".to_string(),
+            )),
             None => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
                 format!(
@@ -871,6 +891,11 @@ fn handle_rpc_response<P: Preset>(
                 RpcErrorResponse::InvalidRequest,
                 "Invalid fork name for execution payload envelopes by root".to_string(),
             )),
+            // TODO(PQ): Decode PQ execution payload envelopes.
+            Some(Phase::Pq) => Err(RPCError::ErrorResponse(
+                RpcErrorResponse::InvalidRequest,
+                "PQ execution payload envelopes are not supported yet".to_string(),
+            )),
             None => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
                 format!(
@@ -886,7 +911,7 @@ fn handle_rpc_response<P: Preset>(
             MetaData::V1(MetaDataV1::from_ssz_default(decoded_buffer)?),
         )))),
         SupportedProtocol::LightClientBootstrapV1 => match fork_name {
-            Some(Phase::Phase0) => Err(RPCError::ErrorResponse(
+            Some(Phase::Phase0 | Phase::Pq) => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
                 format!("light_client_bootstrap topic invalid for given fork {fork_name:?}",),
             )),
@@ -931,7 +956,7 @@ fn handle_rpc_response<P: Preset>(
             )),
         },
         SupportedProtocol::LightClientOptimisticUpdateV1 => match fork_name {
-            Some(Phase::Phase0) => Err(RPCError::ErrorResponse(
+            Some(Phase::Phase0 | Phase::Pq) => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
                 format!(
                     "light_client_optimistic_update topic invalid for given fork {fork_name:?}",
@@ -980,7 +1005,7 @@ fn handle_rpc_response<P: Preset>(
             )),
         },
         SupportedProtocol::LightClientFinalityUpdateV1 => match fork_name {
-            Some(Phase::Phase0) => Err(RPCError::ErrorResponse(
+            Some(Phase::Phase0 | Phase::Pq) => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
                 format!("light_client_finality_update topic invalid for given fork {fork_name:?}",),
             )),
@@ -1027,7 +1052,7 @@ fn handle_rpc_response<P: Preset>(
             )),
         },
         SupportedProtocol::LightClientUpdatesByRangeV1 => match fork_name {
-            Some(Phase::Phase0) => Err(RPCError::ErrorResponse(
+            Some(Phase::Phase0 | Phase::Pq) => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
                 format!("light_client_updates topic invalid for given fork {fork_name:?}",),
             )),
@@ -1118,6 +1143,9 @@ fn handle_rpc_response<P: Preset>(
             Some(Phase::Heze) => Ok(Some(RpcSuccessResponse::BlocksByRange(Arc::new(
                 SignedBeaconBlock::Heze(HezeSignedBeaconBlock::from_ssz_default(decoded_buffer)?),
             )))),
+            Some(Phase::Pq) => Ok(Some(RpcSuccessResponse::BlocksByRange(Arc::new(
+                SignedBeaconBlock::Pq(PqSignedBeaconBlock::from_ssz_default(decoded_buffer)?),
+            )))),
             None => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
                 format!(
@@ -1163,6 +1191,9 @@ fn handle_rpc_response<P: Preset>(
             )))),
             Some(Phase::Heze) => Ok(Some(RpcSuccessResponse::BlocksByRoot(Arc::new(
                 SignedBeaconBlock::Heze(HezeSignedBeaconBlock::from_ssz_default(decoded_buffer)?),
+            )))),
+            Some(Phase::Pq) => Ok(Some(RpcSuccessResponse::BlocksByRoot(Arc::new(
+                SignedBeaconBlock::Pq(PqSignedBeaconBlock::from_ssz_default(decoded_buffer)?),
             )))),
             None => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
