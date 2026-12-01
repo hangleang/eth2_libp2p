@@ -7,10 +7,12 @@ use libp2p::gossipsub::{
 use std::cmp::max;
 use std::collections::HashMap;
 use std::marker::PhantomData;
+use std::sync::Arc;
 use std::time::Duration;
 use typenum::Unsigned as _;
 use types::{
     config::Config as ChainConfig,
+    nonstandard::Phase,
     phase0::{
         consts::{AttestationSubnetCount, TargetAggregatorsPerCommittee},
         primitives::Slot,
@@ -55,12 +57,12 @@ pub struct PeerScoreSettings<P: Preset> {
     target_aggregators_per_committee: u64,
     attestation_subnet_count: u64,
     attestation_subnet_count_pq: u64,
-    pq_fork_slot: Slot,
+    chain_config: Arc<ChainConfig>,
     phantom: PhantomData<P>,
 }
 
 impl<P: Preset> PeerScoreSettings<P> {
-    pub fn new(chain_config: &ChainConfig, mesh_n: usize) -> PeerScoreSettings<P> {
+    pub fn new(chain_config: Arc<ChainConfig>, mesh_n: usize) -> PeerScoreSettings<P> {
         let slot = chain_config.slot_duration_ms;
 
         PeerScoreSettings {
@@ -72,13 +74,13 @@ impl<P: Preset> PeerScoreSettings<P> {
             target_aggregators_per_committee: TargetAggregatorsPerCommittee::U64,
             attestation_subnet_count: AttestationSubnetCount::U64,
             attestation_subnet_count_pq: chain_config.attestation_subnet_count_pq.get(),
-            pq_fork_slot: misc::compute_start_slot_at_epoch::<P>(chain_config.pq_fork_epoch),
+            chain_config,
             phantom: PhantomData,
         }
     }
 
     fn is_pq(&self, slot: Slot) -> bool {
-        slot >= self.pq_fork_slot
+        self.chain_config.phase_at_slot::<P>(slot) >= Phase::Pq
     }
 
     fn beacon_attestation_subnet_weight(&self, slot: Slot) -> f64 {
@@ -104,11 +106,10 @@ impl<P: Preset> PeerScoreSettings<P> {
     }
 
     fn committees_per_slot(&self, slot: Slot, active_validators: u64) -> u64 {
-        if self.is_pq(slot) {
-            misc::committee_count_from_active_validator_count_pq::<P>(active_validators)
-        } else {
-            misc::committee_count_from_active_validator_count::<P>(active_validators)
-        }
+        misc::committee_count_from_active_validator_count::<P>(
+            self.chain_config.phase_at_slot::<P>(slot),
+            active_validators,
+        )
     }
 
     pub fn get_peer_score_params(
@@ -402,12 +403,12 @@ impl<P: Preset> PeerScoreSettings<P> {
 
 #[cfg(test)]
 mod tests {
-    use types::{nonstandard::Phase, phase0::primitives::H32, preset::Minimal};
+    use types::{phase0::primitives::H32, preset::Minimal};
 
     use super::*;
 
-    fn topic_count(chain_config: &ChainConfig) -> (u64, bool, usize) {
-        let settings = PeerScoreSettings::<Minimal>::new(chain_config, 8);
+    fn topic_count(chain_config: ChainConfig) -> (u64, bool, usize) {
+        let settings = PeerScoreSettings::<Minimal>::new(Arc::new(chain_config), 8);
         let enr_fork_id = EnrForkId {
             fork_digest: H32::zero(),
             next_fork_version: H32::zero(),
@@ -432,14 +433,14 @@ mod tests {
     #[test]
     fn pq_scores_its_own_attestation_subnets_and_no_exit_topic() {
         let (subnets, has_exit_topic, topics) =
-            topic_count(&ChainConfig::minimal().start_and_stay_in(Phase::Gloas));
+            topic_count(ChainConfig::minimal().start_and_stay_in(Phase::Gloas));
 
         assert_eq!(subnets, 64);
         assert!(has_exit_topic);
         assert_eq!(topics, 64 + 5);
 
         let (subnets, has_exit_topic, topics) =
-            topic_count(&ChainConfig::minimal().start_and_stay_in(Phase::Pq));
+            topic_count(ChainConfig::minimal().start_and_stay_in(Phase::Pq));
 
         assert_eq!(subnets, 16);
         assert!(!has_exit_topic);

@@ -250,7 +250,7 @@ impl<P: Preset> Network<P> {
             config.idontwant_message_size_threshold,
         );
 
-        let score_settings = PeerScoreSettings::new(&chain_config, gs_config.mesh_n());
+        let score_settings = PeerScoreSettings::new(chain_config.clone_arc(), gs_config.mesh_n());
 
         let gossip_cache = {
             let half_epoch = std::time::Duration::from_millis(
