@@ -47,7 +47,7 @@ use typenum::Unsigned as _;
 
 use types::{
     altair::consts::SyncCommitteeSubnetCount,
-    combined::SignedAggregateAndProof,
+    combined::{SignedAggregateAndProof, SignedBeaconBlock},
     config::Config as ChainConfig,
     nonstandard::Phase,
     phase0::{
@@ -922,6 +922,17 @@ impl<P: Preset> Network<P> {
                         }
                         Err(_) => Err(pq_telemetry::PublishFailure::Other),
                     },
+                );
+            }
+
+            if let (Some(requested), PubsubMessage::BeaconBlock(block)) = (requested, &message)
+                && let SignedBeaconBlock::Pq(block) = block.as_ref()
+            {
+                pq_telemetry::block_published(
+                    block.message.slot,
+                    block.message.proposer_index,
+                    requested,
+                    result.is_ok(),
                 );
             }
 
