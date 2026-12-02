@@ -108,6 +108,7 @@ impl<P: Preset> PeerScoreSettings<P> {
     fn committees_per_slot(&self, slot: Slot, active_validators: u64) -> u64 {
         misc::committee_count_from_active_validator_count::<P>(
             self.chain_config.phase_at_slot::<P>(slot),
+            misc::compute_epoch_at_slot::<P>(slot),
             active_validators,
         )
     }
