@@ -47,6 +47,7 @@ use typenum::Unsigned as _;
 
 use types::{
     altair::consts::SyncCommitteeSubnetCount,
+    combined::SignedAggregateAndProof,
     config::Config as ChainConfig,
     nonstandard::Phase,
     phase0::{
@@ -897,10 +898,34 @@ impl<P: Preset> Network<P> {
                 }
             };
 
-            if let Err(e) = self
+            let requested = pq_telemetry::now();
+
+            let result = self
                 .gossipsub_mut()
-                .publish(Topic::from(topic.clone()), message_data.clone())
+                .publish(Topic::from(topic.clone()), message_data.clone());
+
+            if let (Some(requested), PubsubMessage::AggregateAndProofAttestation(aggregate)) =
+                (requested, &message)
+                && let SignedAggregateAndProof::Pq(aggregate) = aggregate.as_ref()
             {
+                pq_telemetry::aggregate_published(
+                    &String::from(topic.clone()),
+                    aggregate,
+                    requested,
+                    match &result {
+                        Ok(message_id) => Ok(message_id.0.as_slice()),
+                        Err(PublishError::Duplicate) => {
+                            Err(pq_telemetry::PublishFailure::Duplicate)
+                        }
+                        Err(PublishError::AllQueuesFull(_)) => {
+                            Err(pq_telemetry::PublishFailure::QueueFull)
+                        }
+                        Err(_) => Err(pq_telemetry::PublishFailure::Other),
+                    },
+                );
+            }
+
+            if let Err(e) = result {
                 match e {
                     PublishError::Duplicate => {
                         debug!(
