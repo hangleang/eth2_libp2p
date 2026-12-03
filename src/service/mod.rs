@@ -55,6 +55,7 @@ use types::{
         primitives::{ForkDigest, Slot},
     },
     preset::Preset,
+    traits::{BeaconBlock as _, SignedBeaconBlock as _},
 };
 use utils::{Context as ServiceContext, build_transport, strip_peer_id};
 
@@ -925,6 +926,26 @@ impl<P: Preset> Network<P> {
     }
 
     pub fn publish_with_digest(&mut self, message: PubsubMessage<P>, digest: ForkDigest) {
+        let cl_object = match &message {
+            PubsubMessage::BeaconBlock(block) => Some((
+                Arc::as_ptr(block) as usize,
+                pq_telemetry::ClObject::Block {
+                    slot: block.message().slot(),
+                    proposer_index: block.message().proposer_index(),
+                },
+            )),
+            PubsubMessage::ExecutionPayload(envelope) => Some((
+                Arc::as_ptr(envelope) as usize,
+                pq_telemetry::ClObject::Envelope {
+                    slot: envelope.slot(),
+                    beacon_block_root: envelope.block_root(),
+                    builder_index: envelope.builder_index(),
+                    execution_block_hash: envelope.execution_payload().block_hash,
+                },
+            )),
+            _ => None,
+        };
+
         for topic in message.topics(GossipEncoding::default(), digest) {
             let message_data = match message.encode(GossipEncoding::default()) {
                 Ok(message) => message,
@@ -933,6 +954,16 @@ impl<P: Preset> Network<P> {
                         error = ?encoding_error,
                         "Could not publish message due to write error"
                     );
+
+                    if let Some((key, object)) = &cl_object {
+                        pq_telemetry::object_published(
+                            *key,
+                            &String::from(topic),
+                            object,
+                            None,
+                            &pq_telemetry::PublishResult::EncodeError,
+                        );
+                    }
 
                     return;
                 }
@@ -943,6 +974,29 @@ impl<P: Preset> Network<P> {
             let result = self
                 .gossipsub_mut()
                 .publish(Topic::from(topic.clone()), message_data.clone());
+
+            if let Some((key, object)) = &cl_object {
+                pq_telemetry::object_published(
+                    *key,
+                    &String::from(topic.clone()),
+                    object,
+                    requested,
+                    &match &result {
+                        Ok(message_id) => pq_telemetry::PublishResult::Accepted(&message_id.0),
+                        Err(PublishError::Duplicate) => pq_telemetry::PublishResult::Duplicate,
+                        Err(PublishError::NoPeersSubscribedToTopic) => {
+                            pq_telemetry::PublishResult::NoPeers
+                        }
+                        Err(PublishError::AllQueuesFull(_)) => {
+                            pq_telemetry::PublishResult::QueueFull
+                        }
+                        Err(PublishError::TransformFailed(_)) => {
+                            pq_telemetry::PublishResult::EncodeError
+                        }
+                        Err(_) => pq_telemetry::PublishResult::Other,
+                    },
+                );
+            }
 
             if let (Some(requested), PubsubMessage::AggregateAndProofAttestation(aggregate)) =
                 (requested, &message)
