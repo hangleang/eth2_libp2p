@@ -27,7 +27,7 @@ use futures::stream::StreamExt;
 use gossipsub_scoring_parameters::{PeerScoreSettings, peer_gossip_thresholds};
 use libp2p::gossipsub::{
     self, Event, IdentTopic as Topic, MessageAcceptance, MessageAuthenticity, MessageId,
-    PublishError, TopicScoreParams,
+    PayloadDirection, PublishError, TopicScoreParams,
 };
 use libp2p::identity::Keypair;
 use libp2p::multiaddr::{self, Multiaddr, Protocol as MProtocol};
@@ -171,6 +171,8 @@ pub struct Network<P: Preset> {
     score_settings: PeerScoreSettings<P>,
     /// The interval for updating gossipsub scores
     update_gossipsub_scores: tokio::time::Interval,
+    /// Drains closed `pq.aggregate_traffic` windows when PQ telemetry is on.
+    pq_traffic_tick: Option<tokio::time::Interval>,
     gossip_cache: GossipCache,
     /// This node's PeerId.
     pub local_peer_id: PeerId,
@@ -277,7 +279,7 @@ impl<P: Preset> Network<P> {
 
         let local_peer_id = network_globals.local_peer_id();
 
-        let (gossipsub, update_gossipsub_scores) = {
+        let (gossipsub, update_gossipsub_scores, pq_traffic_tick) = {
             let thresholds = peer_gossip_thresholds();
 
             // Prepare scoring parameters
@@ -361,6 +363,43 @@ impl<P: Preset> Network<P> {
             )
             .map_err(|e| anyhow!("Could not construct gossipsub: {:?}", e))?;
 
+            let pq_traffic_tick = pq_telemetry::enabled().then(|| {
+                let mut topics = ctx
+                    .fork_context
+                    .all_fork_epochs()
+                    .into_iter()
+                    .filter(|epoch| ctx.chain_config.phase_at_epoch(*epoch) >= Phase::Pq)
+                    .map(|epoch| {
+                        GossipTopic::new(
+                            GossipKind::BeaconAggregateAndProof,
+                            GossipEncoding::default(),
+                            ctx.fork_context.context_bytes(epoch),
+                        )
+                        .to_string()
+                    })
+                    .collect::<Vec<_>>();
+
+                topics.sort_unstable();
+                topics.dedup();
+
+                pq_telemetry::aggregate_traffic_start(topics);
+
+                let mut tick = tokio::time::interval(Duration::from_secs(1));
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                tick
+            });
+
+            if pq_traffic_tick.is_some() {
+                gossipsub = gossipsub.with_payload_observer(|direction, topic, bytes| {
+                    let direction = match direction {
+                        PayloadDirection::Inbound => pq_telemetry::TrafficDirection::Received,
+                        PayloadDirection::Outbound => pq_telemetry::TrafficDirection::Sent,
+                    };
+
+                    pq_telemetry::aggregate_traffic_observed(direction, topic.as_str(), bytes);
+                });
+            }
+
             // If metrics are enabled for libp2p build the configuration
             if let Some(ref mut registry) = ctx.libp2p_registry {
                 gossipsub = gossipsub.with_metrics(
@@ -388,7 +427,7 @@ impl<P: Preset> Network<P> {
                 }
             }
 
-            (gossipsub, update_gossipsub_scores)
+            (gossipsub, update_gossipsub_scores, pq_traffic_tick)
         };
 
         let eth2_rpc = RPC::new(
@@ -536,6 +575,7 @@ impl<P: Preset> Network<P> {
             fork_context: ctx.fork_context,
             score_settings,
             update_gossipsub_scores,
+            pq_traffic_tick,
             gossip_cache,
             local_peer_id,
         };
@@ -1966,6 +2006,9 @@ impl<P: Preset> Network<P> {
                     }
                 },
 
+                () = pq_traffic_tick(&mut self.pq_traffic_tick) => {
+                    pq_telemetry::aggregate_traffic_tick();
+                }
                 // perform gossipsub score updates when necessary
                 _ = self.update_gossipsub_scores.tick() => {
                     let this = self.swarm.behaviour_mut();
@@ -2097,5 +2140,14 @@ impl<P: Preset> Network<P> {
                 None
             }
         }
+    }
+}
+
+async fn pq_traffic_tick(tick: &mut Option<tokio::time::Interval>) {
+    match tick {
+        Some(tick) => {
+            tick.tick().await;
+        }
+        None => core::future::pending().await,
     }
 }
