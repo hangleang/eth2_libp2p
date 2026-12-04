@@ -1011,6 +1011,9 @@ impl<P: Preset> Network<P> {
                         Err(PublishError::Duplicate) => {
                             Err(pq_telemetry::PublishFailure::Duplicate)
                         }
+                        Err(PublishError::NoPeersSubscribedToTopic) => {
+                            Err(pq_telemetry::PublishFailure::NoPeers)
+                        }
                         Err(PublishError::AllQueuesFull(_)) => {
                             Err(pq_telemetry::PublishFailure::QueueFull)
                         }
