@@ -390,25 +390,29 @@ impl<P: Preset> Network<P> {
             )
             .map_err(|e| anyhow!("Could not construct gossipsub: {:?}", e))?;
 
-            let pq_traffic_tick = pq_telemetry::enabled().then(|| {
-                let mut topics = ctx
-                    .fork_context
-                    .all_fork_epochs()
-                    .into_iter()
-                    .filter(|epoch| ctx.chain_config.phase_at_epoch(*epoch) >= Phase::Pq)
-                    .map(|epoch| {
-                        GossipTopic::new(
-                            GossipKind::BeaconAggregateAndProof,
-                            GossipEncoding::default(),
-                            ctx.fork_context.context_bytes(epoch),
-                        )
-                        .to_string()
-                    })
-                    .collect::<Vec<_>>();
+            // PQ aggregates on Waggle are outside gossipsub traffic accounting (EIP-8529).
+            let mut topics = ctx
+                .fork_context
+                .all_fork_epochs()
+                .into_iter()
+                .filter(|epoch| {
+                    let phase = ctx.chain_config.phase_at_epoch(*epoch);
+                    phase >= Phase::Pq && !WaggleTopic::exists_at(phase)
+                })
+                .map(|epoch| {
+                    GossipTopic::new(
+                        GossipKind::BeaconAggregateAndProof,
+                        GossipEncoding::default(),
+                        ctx.fork_context.context_bytes(epoch),
+                    )
+                    .to_string()
+                })
+                .collect::<Vec<_>>();
 
-                topics.sort_unstable();
-                topics.dedup();
+            topics.sort_unstable();
+            topics.dedup();
 
+            let pq_traffic_tick = (pq_telemetry::enabled() && !topics.is_empty()).then(|| {
                 pq_telemetry::aggregate_traffic_start(topics);
 
                 let mut tick = tokio::time::interval(Duration::from_secs(1));
