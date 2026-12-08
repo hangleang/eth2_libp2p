@@ -398,6 +398,50 @@ fn subnet_topic_index(topic: &str) -> Option<GossipKind> {
     None
 }
 
+/// The Waggle topic of aggregates ([EIP-8529]), named like the gossipsub topic it replaces.
+///
+/// [EIP-8529]: https://github.com/ethereum/EIPs/blob/d8b7046df4a344907247bcc3c0c5fd82834cbf41/EIPS/eip-8529.md#topic
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct WaggleTopic {
+    pub fork_digest: ForkDigest,
+}
+
+impl WaggleTopic {
+    /// Whether aggregates are disseminated over Waggle at `phase`.
+    #[must_use]
+    pub fn exists_at(phase: Phase) -> bool {
+        phase >= Phase::Pq
+    }
+
+    #[must_use]
+    pub fn id(self) -> Vec<u8> {
+        self.to_string().into_bytes()
+    }
+
+    pub fn decode(topic: &[u8]) -> Result<Self, String> {
+        let topic = core::str::from_utf8(topic).map_err(|error| error.to_string())?;
+
+        match GossipTopic::decode(topic)? {
+            GossipTopic {
+                kind: GossipKind::BeaconAggregateAndProof,
+                fork_digest,
+                ..
+            } => Ok(Self { fork_digest }),
+            _ => Err(format!("Unknown Waggle topic: {topic}")),
+        }
+    }
+}
+
+impl core::fmt::Display for WaggleTopic {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            formatter,
+            "/{TOPIC_PREFIX}/{}/{BEACON_AGGREGATE_AND_PROOF_TOPIC}/{SSZ_SNAPPY_ENCODING_POSTFIX}",
+            hex::encode(self.fork_digest),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use enum_iterator::Sequence;
@@ -645,5 +689,37 @@ mod tests {
 
         assert!(topics.contains(&GossipKind::Attestation(15)));
         assert!(topics.contains(&GossipKind::ProposerPreferences));
+    }
+
+    #[test]
+    fn waggle_topic_round_trips_and_names_the_gossipsub_topic() {
+        let fork_digest = H32::from_slice(&hex::decode(GOOD_FORK_DIGEST).unwrap());
+        let topic = WaggleTopic { fork_digest };
+
+        assert_eq!(
+            topic.to_string(),
+            format!("/eth2/{GOOD_FORK_DIGEST}/beacon_aggregate_and_proof/ssz_snappy"),
+        );
+        assert_eq!(WaggleTopic::decode(&topic.id()), Ok(topic));
+    }
+
+    #[test]
+    fn waggle_topic_rejects_other_topics() {
+        for topic in [
+            format!("/eth2/{GOOD_FORK_DIGEST}/beacon_block/ssz_snappy"),
+            format!("/eth2/{BAD_FORK_DIGEST}/beacon_aggregate_and_proof/ssz_snappy"),
+            format!("/{BAD_PREFIX}/{GOOD_FORK_DIGEST}/beacon_aggregate_and_proof/ssz_snappy"),
+            format!("/eth2/{GOOD_FORK_DIGEST}/beacon_aggregate_and_proof/{BAD_ENCODING}"),
+        ] {
+            assert!(WaggleTopic::decode(topic.as_bytes()).is_err(), "{topic}");
+        }
+
+        assert!(WaggleTopic::decode(&[0xff]).is_err());
+    }
+
+    #[test]
+    fn aggregates_are_on_waggle_from_pq() {
+        assert!(!WaggleTopic::exists_at(Phase::Gloas));
+        assert!(WaggleTopic::exists_at(Phase::Pq));
     }
 }
