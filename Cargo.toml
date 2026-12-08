@@ -53,6 +53,7 @@ try_from_iterator = { workspace = true }
 typenum = { workspace = true }
 types = { workspace = true }
 unsigned-varint = { workspace = true }
+waggle = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }

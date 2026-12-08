@@ -25,6 +25,8 @@ pub use listen_addr::*;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use std::str::FromStr;
+// TODO(waggle): remove once the WOOF transport uses the crate.
+use waggle as _;
 
 /// Wrapper over a libp2p `PeerId` which implements `Serialize` and `Deserialize`
 #[derive(Clone, Debug)]
