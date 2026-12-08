@@ -51,10 +51,13 @@ pub fn core_topics_to_subscribe(
 ) -> Vec<GossipKind> {
     let mut topics = vec![
         GossipKind::BeaconBlock,
-        GossipKind::BeaconAggregateAndProof,
         GossipKind::ProposerSlashing,
         GossipKind::AttesterSlashing,
     ];
+
+    if !WaggleTopic::exists_at(current_phase) {
+        topics.push(GossipKind::BeaconAggregateAndProof);
+    }
 
     // Voluntary exits are execution layer requests in PQ.
     if current_phase < Phase::Pq {
@@ -673,6 +676,7 @@ mod tests {
         let topics = core_topics_to_subscribe(&config, Phase::Pq, &topic_config);
 
         for removed_topic in [
+            GossipKind::BeaconAggregateAndProof,
             GossipKind::VoluntaryExit,
             GossipKind::SignedContributionAndProof,
             GossipKind::SyncCommitteeMessage(0),
