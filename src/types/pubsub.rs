@@ -46,7 +46,15 @@ use types::{
         },
         primitives::{ForkDigest, SubnetId},
     },
-    pq::containers::SignedBeaconBlock as PqSignedBeaconBlock,
+    pq::containers::{
+        AttesterSlashing as PqAttesterSlashing,
+        PayloadAttestationMessage as PqPayloadAttestationMessage,
+        ProposerSlashing as PqProposerSlashing, SignedBeaconBlock as PqSignedBeaconBlock,
+        SignedExecutionPayloadBid as PqSignedExecutionPayloadBid,
+        SignedExecutionPayloadEnvelope as PqSignedExecutionPayloadEnvelope,
+        SignedProposerPreferences as PqSignedProposerPreferences,
+        SingleAttestation as PqSingleAttestation,
+    },
     preset::Preset,
     traits::SignedBeaconBlock as _,
 };
@@ -63,10 +71,14 @@ pub enum PubsubMessage<P: Preset> {
     Attestation(SubnetId, Arc<Attestation<P>>),
     /// Gossipsub message providing notification of a `SingleAttestation`` with its shard id.
     SingleAttestation(SubnetId, SingleAttestation),
+    /// Gossipsub message providing notification of a PQ `SingleAttestation` with its shard id.
+    PqSingleAttestation(SubnetId, PqSingleAttestation),
     /// Gossipsub message providing notification of a voluntary exit.
     VoluntaryExit(Box<SignedVoluntaryExit>),
     /// Gossipsub message providing notification of a new proposer slashing.
     ProposerSlashing(Box<ProposerSlashing>),
+    /// Gossipsub message providing notification of a new PQ proposer slashing.
+    PqProposerSlashing(Box<PqProposerSlashing>),
     /// Gossipsub message providing notification of a new attester slashing.
     AttesterSlashing(Box<AttesterSlashing<P>>),
     /// Gossipsub message providing notification of partially aggregated sync committee signatures.
@@ -81,12 +93,18 @@ pub enum PubsubMessage<P: Preset> {
     LightClientOptimisticUpdate(Box<LightClientOptimisticUpdate<P>>),
     /// Gossipsub message providing notification of an execution payload bid.
     ExecutionPayloadBid(Arc<SignedExecutionPayloadBid<P>>),
+    /// Gossipsub message providing notification of a PQ execution payload bid.
+    PqExecutionPayloadBid(Arc<PqSignedExecutionPayloadBid<P>>),
     /// Gossipsub message providing notification of an execution payload envelope.
     ExecutionPayload(Arc<SignedExecutionPayloadEnvelope<P>>),
     /// Gossipsub message providing notification of a payload attestation message.
     PayloadAttestationMessage(Arc<PayloadAttestationMessage>),
+    /// Gossipsub message providing notification of a PQ payload attestation message.
+    PqPayloadAttestationMessage(Arc<PqPayloadAttestationMessage>),
     /// Gossipsub message providing notification of a proposer preference.
     ProposerPreferences(Arc<SignedProposerPreferences>),
+    /// Gossipsub message providing notification of a PQ proposer preference.
+    PqProposerPreferences(Arc<PqSignedProposerPreferences>),
 }
 
 // Implements the `DataTransform` trait of gossipsub to employ snappy compression
@@ -172,9 +190,14 @@ impl<P: Preset> PubsubMessage<P> {
             }
             PubsubMessage::AggregateAndProofAttestation(_) => GossipKind::BeaconAggregateAndProof,
             PubsubMessage::Attestation(subnet_id, _) => GossipKind::Attestation(*subnet_id),
-            PubsubMessage::SingleAttestation(subnet_id, _) => GossipKind::Attestation(*subnet_id),
+            PubsubMessage::SingleAttestation(subnet_id, _)
+            | PubsubMessage::PqSingleAttestation(subnet_id, _) => {
+                GossipKind::Attestation(*subnet_id)
+            }
             PubsubMessage::VoluntaryExit(_) => GossipKind::VoluntaryExit,
-            PubsubMessage::ProposerSlashing(_) => GossipKind::ProposerSlashing,
+            PubsubMessage::ProposerSlashing(_) | PubsubMessage::PqProposerSlashing(_) => {
+                GossipKind::ProposerSlashing
+            }
             PubsubMessage::AttesterSlashing(_) => GossipKind::AttesterSlashing,
             PubsubMessage::SignedContributionAndProof(_) => GossipKind::SignedContributionAndProof,
             PubsubMessage::SyncCommitteeMessage(data) => GossipKind::SyncCommitteeMessage(data.0),
@@ -183,10 +206,17 @@ impl<P: Preset> PubsubMessage<P> {
             PubsubMessage::LightClientOptimisticUpdate(_) => {
                 GossipKind::LightClientOptimisticUpdate
             }
-            PubsubMessage::ExecutionPayloadBid(_) => GossipKind::ExecutionPayloadBid,
+            PubsubMessage::ExecutionPayloadBid(_) | PubsubMessage::PqExecutionPayloadBid(_) => {
+                GossipKind::ExecutionPayloadBid
+            }
             PubsubMessage::ExecutionPayload(_) => GossipKind::ExecutionPayload,
-            PubsubMessage::PayloadAttestationMessage(_) => GossipKind::PayloadAttestationMessage,
-            PubsubMessage::ProposerPreferences(_) => GossipKind::ProposerPreferences,
+            PubsubMessage::PayloadAttestationMessage(_)
+            | PubsubMessage::PqPayloadAttestationMessage(_) => {
+                GossipKind::PayloadAttestationMessage
+            }
+            PubsubMessage::ProposerPreferences(_) | PubsubMessage::PqProposerPreferences(_) => {
+                GossipKind::ProposerPreferences
+            }
         }
     }
 
@@ -231,9 +261,11 @@ impl<P: Preset> PubsubMessage<P> {
                                 GloasSignedAggregateAndProof::from_ssz_default(data)
                                     .map_err(|e| format!("{:?}", e))?,
                             ),
-                            // TODO(PQ): Decode PQ aggregates.
                             Some(Phase::Pq) => {
-                                return Err("PQ aggregate gossip is not supported yet".to_owned());
+                                return Err(format!(
+                                    "beacon_aggregate_and_proof topic invalid for given fork digest {:?}",
+                                    gossip_topic.fork_digest
+                                ));
                             }
                             None => {
                                 return Err(format!(
@@ -273,9 +305,15 @@ impl<P: Preset> PubsubMessage<P> {
                                     single_attestation,
                                 ))
                             }
-                            // TODO(PQ): Decode PQ attestations.
                             Some(Phase::Pq) => {
-                                return Err("PQ attestation gossip is not supported yet".to_owned());
+                                let single_attestation =
+                                    PqSingleAttestation::from_ssz_default(data)
+                                        .map_err(|e| format!("{:?}", e))?;
+
+                                Ok(PubsubMessage::PqSingleAttestation(
+                                    *subnet_id,
+                                    single_attestation,
+                                ))
                             }
                             None => {
                                 return Err(format!(
@@ -387,11 +425,19 @@ impl<P: Preset> PubsubMessage<P> {
                         }
                     }
                     GossipKind::VoluntaryExit => {
+                        ensure_pre_pq(fork_context, &gossip_topic)?;
                         let voluntary_exit = SignedVoluntaryExit::from_ssz_default(data)
                             .map_err(|e| format!("{:?}", e))?;
                         Ok(PubsubMessage::VoluntaryExit(Box::new(voluntary_exit)))
                     }
                     GossipKind::ProposerSlashing => {
+                        if is_pq_topic(fork_context, &gossip_topic) {
+                            let proposer_slashing = PqProposerSlashing::from_ssz_default(data)
+                                .map_err(|e| format!("{:?}", e))?;
+                            return Ok(PubsubMessage::PqProposerSlashing(Box::new(
+                                proposer_slashing,
+                            )));
+                        }
                         let proposer_slashing = ProposerSlashing::from_ssz_default(data)
                             .map_err(|e| format!("{:?}", e))?;
                         Ok(PubsubMessage::ProposerSlashing(Box::new(proposer_slashing)))
@@ -435,12 +481,10 @@ impl<P: Preset> PubsubMessage<P> {
                                 GloasAttesterSlashing::from_ssz_default(data)
                                     .map_err(|e| format!("{:?}", e))?,
                             ),
-                            // TODO(PQ): Decode PQ attester slashings.
-                            Some(Phase::Pq) => {
-                                return Err(
-                                    "PQ attester slashing gossip is not supported yet".to_owned()
-                                );
-                            }
+                            Some(Phase::Pq) => AttesterSlashing::Pq(
+                                PqAttesterSlashing::from_ssz_default(data)
+                                    .map_err(|e| format!("{:?}", e))?,
+                            ),
                             None => {
                                 return Err(format!(
                                     "Unknown gossipsub fork digest: {:?}",
@@ -452,6 +496,7 @@ impl<P: Preset> PubsubMessage<P> {
                         Ok(PubsubMessage::AttesterSlashing(Box::new(attester_slashing)))
                     }
                     GossipKind::SignedContributionAndProof => {
+                        ensure_pre_pq(fork_context, &gossip_topic)?;
                         let sync_aggregate = SignedContributionAndProof::from_ssz_default(data)
                             .map_err(|e| format!("{:?}", e))?;
                         Ok(PubsubMessage::SignedContributionAndProof(Box::new(
@@ -459,6 +504,7 @@ impl<P: Preset> PubsubMessage<P> {
                         )))
                     }
                     GossipKind::SyncCommitteeMessage(subnet_id) => {
+                        ensure_pre_pq(fork_context, &gossip_topic)?;
                         let sync_committee = SyncCommitteeMessage::from_ssz_default(data)
                             .map_err(|e| format!("{:?}", e))?;
                         Ok(PubsubMessage::SyncCommitteeMessage(Box::new((
@@ -467,6 +513,7 @@ impl<P: Preset> PubsubMessage<P> {
                         ))))
                     }
                     GossipKind::BlsToExecutionChange => {
+                        ensure_pre_pq(fork_context, &gossip_topic)?;
                         let bls_to_execution_change =
                             SignedBlsToExecutionChange::from_ssz_default(data)
                                 .map_err(|e| format!("{:?}", e))?;
@@ -512,14 +559,7 @@ impl<P: Preset> PubsubMessage<P> {
                                     .map_err(|e| format!("{:?}", e))?
                                     .into()
                             }
-                            // TODO(PQ): Decode PQ light client finality updates.
-                            Some(Phase::Pq) => {
-                                return Err(
-                                    "PQ light client finality update gossip is not supported yet"
-                                        .to_owned(),
-                                );
-                            }
-                            None => {
+                            Some(Phase::Pq) | None => {
                                 return Err(format!(
                                     "light_client_finality_update topic invalid for given fork digest {:?}",
                                     gossip_topic.fork_digest,
@@ -563,14 +603,7 @@ impl<P: Preset> PubsubMessage<P> {
                                     .map(LightClientOptimisticUpdate::Gloas)
                                     .map_err(|e| format!("{:?}", e))?
                             }
-                            // TODO(PQ): Decode PQ light client optimistic updates.
-                            Some(Phase::Pq) => {
-                                return Err(
-                                    "PQ light client optimistic update gossip is not supported yet"
-                                        .to_owned(),
-                                );
-                            }
-                            None => {
+                            Some(Phase::Pq) | None => {
                                 return Err(format!(
                                     "light_client_optimistic_update topic invalid for given fork digest {:?}",
                                     gossip_topic.fork_digest
@@ -591,10 +624,12 @@ impl<P: Preset> PubsubMessage<P> {
                                 );
                                 Ok(PubsubMessage::ExecutionPayloadBid(execution_payload_bid))
                             }
-                            // TODO(PQ): Decode PQ execution payload bids.
                             Some(Phase::Pq) => {
-                                Err("PQ execution payload bid gossip is not supported yet"
-                                    .to_owned())
+                                let execution_payload_bid = Arc::new(
+                                    PqSignedExecutionPayloadBid::from_ssz_default(data)
+                                        .map_err(|e| format!("{:?}", e))?,
+                                );
+                                Ok(PubsubMessage::PqExecutionPayloadBid(execution_payload_bid))
                             }
                             Some(
                                 Phase::Phase0
@@ -620,10 +655,13 @@ impl<P: Preset> PubsubMessage<P> {
                                 );
                                 Ok(PubsubMessage::ExecutionPayload(execution_payload_envelope))
                             }
-                            // TODO(PQ): Decode PQ execution payload envelopes.
                             Some(Phase::Pq) => {
-                                Err("PQ execution payload envelope gossip is not supported yet"
-                                    .to_owned())
+                                let envelope =
+                                    PqSignedExecutionPayloadEnvelope::from_ssz_default(data)
+                                        .map_err(|e| format!("{:?}", e))?;
+                                Ok(PubsubMessage::ExecutionPayload(Arc::new(
+                                    SignedExecutionPayloadEnvelope::Pq(envelope),
+                                )))
                             }
                             Some(
                                 Phase::Phase0
@@ -651,9 +689,14 @@ impl<P: Preset> PubsubMessage<P> {
                                     payload_attestation,
                                 ))
                             }
-                            // TODO(PQ): Decode PQ payload attestations.
                             Some(Phase::Pq) => {
-                                Err("PQ payload attestation gossip is not supported yet".to_owned())
+                                let payload_attestation = Arc::new(
+                                    PqPayloadAttestationMessage::from_ssz_default(data)
+                                        .map_err(|e| format!("{:?}", e))?,
+                                );
+                                Ok(PubsubMessage::PqPayloadAttestationMessage(
+                                    payload_attestation,
+                                ))
                             }
                             Some(
                                 Phase::Phase0
@@ -680,10 +723,13 @@ impl<P: Preset> PubsubMessage<P> {
                                     signed_proposer_preferences,
                                 )))
                             }
-                            // TODO(PQ): Decode PQ proposer preferencess.
                             Some(Phase::Pq) => {
-                                Err("PQ proposer preferences gossip is not supported yet"
-                                    .to_owned())
+                                let signed_proposer_preferences =
+                                    PqSignedProposerPreferences::from_ssz_default(data)
+                                        .map_err(|e| format!("{:?}", e))?;
+                                Ok(PubsubMessage::PqProposerPreferences(Arc::new(
+                                    signed_proposer_preferences,
+                                )))
                             }
                             Some(
                                 Phase::Phase0
@@ -721,6 +767,11 @@ impl<P: Preset> PubsubMessage<P> {
             PubsubMessage::AttesterSlashing(data) => data.to_ssz(),
             PubsubMessage::Attestation(_, attestation) => attestation.to_ssz(),
             PubsubMessage::SingleAttestation(_, attestation) => attestation.to_ssz(),
+            PubsubMessage::PqSingleAttestation(_, attestation) => attestation.to_ssz(),
+            PubsubMessage::PqProposerSlashing(data) => data.to_ssz(),
+            PubsubMessage::PqExecutionPayloadBid(data) => data.to_ssz(),
+            PubsubMessage::PqPayloadAttestationMessage(data) => data.to_ssz(),
+            PubsubMessage::PqProposerPreferences(data) => data.to_ssz(),
             PubsubMessage::SignedContributionAndProof(data) => data.to_ssz(),
             PubsubMessage::SyncCommitteeMessage(data) => data.1.to_ssz(),
             PubsubMessage::BlsToExecutionChange(data) => data.to_ssz(),
@@ -732,6 +783,23 @@ impl<P: Preset> PubsubMessage<P> {
             PubsubMessage::ProposerPreferences(data) => data.to_ssz(),
         }
     }
+}
+
+fn is_pq_topic(fork_context: &ForkContext, gossip_topic: &GossipTopic) -> bool {
+    fork_context.get_fork_from_context_bytes(gossip_topic.fork_digest) == Some(Phase::Pq)
+}
+
+/// Rejects messages on topics that PQ removes.
+fn ensure_pre_pq(fork_context: &ForkContext, gossip_topic: &GossipTopic) -> Result<(), String> {
+    if is_pq_topic(fork_context, gossip_topic) {
+        return Err(format!(
+            "{:?} topic invalid for given fork digest {:?}",
+            gossip_topic.kind(),
+            gossip_topic.fork_digest,
+        ));
+    }
+
+    Ok(())
 }
 
 /// Rejects gossip messages larger than `max_size` before decoding them.
@@ -789,8 +857,19 @@ impl<P: Preset> std::fmt::Display for PubsubMessage<P> {
                 attestation.committee_index,
                 attestation.attester_index,
             ),
+            PubsubMessage::PqSingleAttestation(subnet_id, attestation) => write!(
+                f,
+                "PQ SingleAttestation: subnet_id: {}, attestation_slot: {}, attestation_index: {}, \
+                 attester_index: {}",
+                subnet_id,
+                attestation.data.slot,
+                attestation.committee_index,
+                attestation.attester_index,
+            ),
             PubsubMessage::VoluntaryExit(_data) => write!(f, "Voluntary Exit"),
-            PubsubMessage::ProposerSlashing(_data) => write!(f, "Proposer Slashing"),
+            PubsubMessage::ProposerSlashing(_) | PubsubMessage::PqProposerSlashing(_) => {
+                write!(f, "Proposer Slashing")
+            }
             PubsubMessage::AttesterSlashing(_data) => write!(f, "Attester Slashing"),
             PubsubMessage::SignedContributionAndProof(_) => {
                 write!(f, "Signed Contribution and Proof")
@@ -818,6 +897,13 @@ impl<P: Preset> std::fmt::Display for PubsubMessage<P> {
                     data.message.slot, data.message.parent_block_root, data.message.builder_index
                 )
             }
+            PubsubMessage::PqExecutionPayloadBid(data) => {
+                write!(
+                    f,
+                    "PQ Execution Payload Bid: slot: {}, parent_block_root: {:?}, builder_index: {}",
+                    data.message.slot, data.message.parent_block_root, data.message.builder_index
+                )
+            }
             PubsubMessage::ExecutionPayload(data) => {
                 write!(
                     f,
@@ -833,10 +919,24 @@ impl<P: Preset> std::fmt::Display for PubsubMessage<P> {
                     data.data.slot, data.data.beacon_block_root, data.validator_index
                 )
             }
+            PubsubMessage::PqPayloadAttestationMessage(data) => {
+                write!(
+                    f,
+                    "PQ Payload Attestation: slot: {}, beacon_block_root: {:?}, validator_index: {}",
+                    data.data.slot, data.data.beacon_block_root, data.validator_index
+                )
+            }
             PubsubMessage::ProposerPreferences(data) => {
                 write!(
                     f,
                     "Proposer Preference: slot: {}, validator_index: {}",
+                    data.message.proposal_slot, data.message.validator_index,
+                )
+            }
+            PubsubMessage::PqProposerPreferences(data) => {
+                write!(
+                    f,
+                    "PQ Proposer Preference: slot: {}, validator_index: {}",
                     data.message.proposal_slot, data.message.validator_index,
                 )
             }
@@ -861,6 +961,51 @@ mod tests {
         let topic_hash = TopicHash::from_raw(String::from(topic));
         let data = vec![0u8; size];
         PubsubMessage::decode(&topic_hash, &data, &fork_context)
+    }
+
+    fn decode_in_pq(kind: GossipKind, data: &[u8]) -> Result<PubsubMessage<Mainnet>, String> {
+        let chain_config = Arc::new(ChainConfig::mainnet().start_and_stay_in(Phase::Pq));
+        let fork_context = ForkContext::dummy::<Mainnet>(&chain_config, Phase::Pq);
+        let topic = GossipTopic::new(
+            kind,
+            GossipEncoding::default(),
+            fork_context.current_fork_digest(),
+        );
+        PubsubMessage::decode(
+            &TopicHash::from_raw(String::from(topic)),
+            data,
+            &fork_context,
+        )
+    }
+
+    #[test]
+    fn pq_single_attestation_round_trips() {
+        let message =
+            PubsubMessage::<Mainnet>::PqSingleAttestation(0, PqSingleAttestation::default());
+        let data = message
+            .encode(GossipEncoding::default())
+            .expect("default attestation should encode");
+
+        assert_eq!(decode_in_pq(GossipKind::Attestation(0), &data), Ok(message));
+    }
+
+    #[test]
+    fn pq_rejects_removed_topics() {
+        for kind in [
+            GossipKind::BeaconAggregateAndProof,
+            GossipKind::VoluntaryExit,
+            GossipKind::SignedContributionAndProof,
+            GossipKind::SyncCommitteeMessage(0),
+            GossipKind::BlsToExecutionChange,
+            GossipKind::LightClientFinalityUpdate,
+            GossipKind::LightClientOptimisticUpdate,
+        ] {
+            let error = decode_in_pq(kind.clone(), &[]).expect_err("PQ removes the topic");
+            assert!(
+                error.contains("invalid for given fork digest"),
+                "{kind:?}: {error}"
+            );
+        }
     }
 
     #[test]

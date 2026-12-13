@@ -36,7 +36,10 @@ use types::{
     heze::containers::SignedBeaconBlock as HezeSignedBeaconBlock,
     nonstandard::Phase,
     phase0::{containers::SignedBeaconBlock as Phase0SignedBeaconBlock, primitives::ForkDigest},
-    pq::containers::SignedBeaconBlock as PqSignedBeaconBlock,
+    pq::containers::{
+        SignedBeaconBlock as PqSignedBeaconBlock,
+        SignedExecutionPayloadEnvelope as PqSignedExecutionPayloadEnvelope,
+    },
     preset::Preset,
 };
 
@@ -848,6 +851,11 @@ fn handle_rpc_response<P: Preset>(
                     SignedExecutionPayloadEnvelope::from_ssz_default(decoded_buffer)?,
                 )),
             )),
+            Some(Phase::Pq) => Ok(Some(RpcSuccessResponse::ExecutionPayloadEnvelopesByRange(
+                Arc::new(SignedExecutionPayloadEnvelope::Pq(
+                    PqSignedExecutionPayloadEnvelope::from_ssz_default(decoded_buffer)?,
+                )),
+            ))),
             Some(
                 Phase::Phase0
                 | Phase::Altair
@@ -859,11 +867,6 @@ fn handle_rpc_response<P: Preset>(
             ) => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
                 "Invalid fork name for execution payload envelopes by range".to_string(),
-            )),
-            // TODO(PQ): Decode PQ execution payload envelopes.
-            Some(Phase::Pq) => Err(RPCError::ErrorResponse(
-                RpcErrorResponse::InvalidRequest,
-                "PQ execution payload envelopes are not supported yet".to_string(),
             )),
             None => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
@@ -879,6 +882,11 @@ fn handle_rpc_response<P: Preset>(
                     SignedExecutionPayloadEnvelope::from_ssz_default(decoded_buffer)?,
                 )),
             )),
+            Some(Phase::Pq) => Ok(Some(RpcSuccessResponse::ExecutionPayloadEnvelopesByRoot(
+                Arc::new(SignedExecutionPayloadEnvelope::Pq(
+                    PqSignedExecutionPayloadEnvelope::from_ssz_default(decoded_buffer)?,
+                )),
+            ))),
             Some(
                 Phase::Phase0
                 | Phase::Altair
@@ -890,11 +898,6 @@ fn handle_rpc_response<P: Preset>(
             ) => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
                 "Invalid fork name for execution payload envelopes by root".to_string(),
-            )),
-            // TODO(PQ): Decode PQ execution payload envelopes.
-            Some(Phase::Pq) => Err(RPCError::ErrorResponse(
-                RpcErrorResponse::InvalidRequest,
-                "PQ execution payload envelopes are not supported yet".to_string(),
             )),
             None => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
@@ -1234,7 +1237,6 @@ mod tests {
         types::{EnrAttestationBitfield, ForkContext},
     };
     use anyhow::Result;
-    use enum_iterator::Sequence;
     use snap::write::FrameEncoder;
     use ssz::{ByteList, DynamicList};
     use std::io::Write;

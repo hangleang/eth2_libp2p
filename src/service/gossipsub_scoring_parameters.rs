@@ -7,10 +7,12 @@ use libp2p::gossipsub::{
 use std::cmp::max;
 use std::collections::HashMap;
 use std::marker::PhantomData;
+use std::sync::Arc;
 use std::time::Duration;
 use typenum::Unsigned as _;
 use types::{
     config::Config as ChainConfig,
+    nonstandard::Phase,
     phase0::{
         consts::{AttestationSubnetCount, TargetAggregatorsPerCommittee},
         primitives::Slot,
@@ -47,7 +49,6 @@ pub struct PeerScoreSettings<P: Preset> {
     slot: Duration,
     epoch: Duration,
 
-    beacon_attestation_subnet_weight: f64,
     max_positive_score: f64,
 
     decay_interval: Duration,
@@ -55,12 +56,12 @@ pub struct PeerScoreSettings<P: Preset> {
 
     mesh_n: usize,
     target_aggregators_per_committee: u64,
-    attestation_subnet_count: u64,
+    chain_config: Arc<ChainConfig>,
     phantom: PhantomData<P>,
 }
 
 impl<P: Preset> PeerScoreSettings<P> {
-    pub fn new(chain_config: &ChainConfig, mesh_n: usize) -> PeerScoreSettings<P> {
+    pub fn new(chain_config: Arc<ChainConfig>, mesh_n: usize) -> PeerScoreSettings<P> {
         let slot = chain_config.slot_duration_ms;
         let beacon_attestation_subnet_weight = 1.0 / AttestationSubnetCount::U64 as f64;
         let max_positive_score = (MAX_IN_MESH_SCORE + MAX_FIRST_MESSAGE_DELIVERIES_SCORE)
@@ -74,13 +75,12 @@ impl<P: Preset> PeerScoreSettings<P> {
         PeerScoreSettings {
             slot,
             epoch: slot * P::SlotsPerEpoch::U32,
-            beacon_attestation_subnet_weight,
             max_positive_score,
             decay_interval: max(Duration::from_secs(1), slot),
             decay_to_zero: 0.01,
             mesh_n,
             target_aggregators_per_committee: TargetAggregatorsPerCommittee::U64,
-            attestation_subnet_count: AttestationSubnetCount::U64,
+            chain_config,
             phantom: PhantomData,
         }
     }
@@ -123,17 +123,21 @@ impl<P: Preset> PeerScoreSettings<P> {
             topic.hash()
         };
 
+        let is_pq = self.is_pq(current_slot);
+
         //first all fixed topics
-        params.topics.insert(
-            get_hash(GossipKind::VoluntaryExit),
-            Self::get_topic_params(
-                self,
-                VOLUNTARY_EXIT_WEIGHT,
-                4.0 / P::SlotsPerEpoch::U64 as f64,
-                self.epoch * 100,
-                None,
-            ),
-        );
+        if !is_pq {
+            params.topics.insert(
+                get_hash(GossipKind::VoluntaryExit),
+                Self::get_topic_params(
+                    self,
+                    VOLUNTARY_EXIT_WEIGHT,
+                    4.0 / P::SlotsPerEpoch::U64 as f64,
+                    self.epoch * 100,
+                    None,
+                ),
+            );
+        }
         params.topics.insert(
             get_hash(GossipKind::AttesterSlashing),
             Self::get_topic_params(
@@ -163,12 +167,14 @@ impl<P: Preset> PeerScoreSettings<P> {
             .topics
             .insert(get_hash(GossipKind::BeaconBlock), beacon_block_params);
 
-        params.topics.insert(
-            get_hash(GossipKind::BeaconAggregateAndProof),
-            beacon_aggregate_proof_params,
-        );
+        if !is_pq {
+            params.topics.insert(
+                get_hash(GossipKind::BeaconAggregateAndProof),
+                beacon_aggregate_proof_params,
+            );
+        }
 
-        for i in 0..self.attestation_subnet_count {
+        for i in 0..self.attestation_subnet_count(current_slot) {
             params.topics.insert(
                 get_hash(GossipKind::Attestation(i)),
                 beacon_attestation_subnet_params.clone(),
@@ -183,11 +189,23 @@ impl<P: Preset> PeerScoreSettings<P> {
         active_validators: u64,
         current_slot: Slot,
     ) -> (TopicScoreParams, TopicScoreParams, TopicScoreParams) {
-        let committees_per_slot =
-            misc::committee_count_from_active_validator_count::<P>(active_validators);
+        let attestation_subnet_count = self.attestation_subnet_count(current_slot);
+
+        // Only the attesting set attests in PQ.
+        let attesters = if self.is_pq(current_slot) {
+            active_validators.min(
+                self.chain_config
+                    .core_size
+                    .saturating_add(self.chain_config.orbit_size),
+            )
+        } else {
+            active_validators
+        };
+
+        let committees_per_slot = misc::committee_count_from_active_validator_count::<P>(attesters);
         let aggregators_per_slot = self.expected_aggregator_count_per_slot(active_validators);
         let multiple_bursts_per_subnet_per_epoch =
-            committees_per_slot as u64 >= 2 * self.attestation_subnet_count / P::SlotsPerEpoch::U64;
+            committees_per_slot as u64 >= 2 * attestation_subnet_count / P::SlotsPerEpoch::U64;
 
         let beacon_block_params = Self::get_topic_params(
             self,
@@ -206,10 +224,8 @@ impl<P: Preset> PeerScoreSettings<P> {
         );
         let beacon_attestation_subnet_params = Self::get_topic_params(
             self,
-            self.beacon_attestation_subnet_weight,
-            active_validators as f64
-                / self.attestation_subnet_count as f64
-                / P::SlotsPerEpoch::U64 as f64,
+            1.0 / attestation_subnet_count as f64,
+            attesters as f64 / attestation_subnet_count as f64 / P::SlotsPerEpoch::U64 as f64,
             self.epoch
                 * (if multiple_bursts_per_subnet_per_epoch {
                     1
@@ -240,8 +256,14 @@ impl<P: Preset> PeerScoreSettings<P> {
         )
     }
 
-    pub fn attestation_subnet_count(&self) -> u64 {
-        self.attestation_subnet_count
+    pub fn attestation_subnet_count(&self, slot: Slot) -> u64 {
+        self.chain_config
+            .attestation_subnet_count_at(self.chain_config.phase_at_slot::<P>(slot))
+            .get()
+    }
+
+    fn is_pq(&self, slot: Slot) -> bool {
+        self.chain_config.phase_at_slot::<P>(slot) >= Phase::Pq
     }
 
     fn score_parameter_decay_with_base(
@@ -353,5 +375,57 @@ impl<P: Preset> PeerScoreSettings<P> {
         t_params.invalid_message_deliveries_decay = self.score_parameter_decay(self.epoch * 50);
 
         t_params
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use types::{phase0::primitives::H32, preset::Minimal};
+
+    use super::*;
+
+    fn scored_topics(chain_config: ChainConfig) -> (u64, Vec<GossipKind>) {
+        let settings = PeerScoreSettings::<Minimal>::new(Arc::new(chain_config), 8);
+        let enr_fork_id = EnrForkId {
+            fork_digest: H32::zero(),
+            next_fork_version: H32::zero(),
+            next_fork_epoch: 0,
+        };
+        let params =
+            settings.get_peer_score_params(1024, &peer_gossip_thresholds(), &enr_fork_id, 0);
+
+        let scored = [
+            GossipKind::BeaconAggregateAndProof,
+            GossipKind::VoluntaryExit,
+            GossipKind::Attestation(0),
+            GossipKind::Attestation(1),
+        ]
+        .into_iter()
+        .filter(|kind| {
+            let topic: Topic = GossipTopic::new(
+                kind.clone(),
+                GossipEncoding::default(),
+                enr_fork_id.fork_digest,
+            )
+            .into();
+            params.topics.contains_key(&topic.hash())
+        })
+        .collect();
+
+        (settings.attestation_subnet_count(0), scored)
+    }
+
+    #[test]
+    fn pq_scores_one_attestation_subnet_and_no_removed_topics() {
+        let (subnets, scored) =
+            scored_topics(ChainConfig::minimal().start_and_stay_in(Phase::Gloas));
+
+        assert_eq!(subnets, 64);
+        assert_eq!(scored.len(), 4);
+
+        let (subnets, scored) = scored_topics(ChainConfig::minimal().start_and_stay_in(Phase::Pq));
+
+        assert_eq!(subnets, 1);
+        assert_eq!(scored, [GossipKind::Attestation(0)]);
     }
 }

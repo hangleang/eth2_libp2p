@@ -250,7 +250,7 @@ impl<P: Preset> Network<P> {
             config.idontwant_message_size_threshold,
         );
 
-        let score_settings = PeerScoreSettings::new(&chain_config, gs_config.mesh_n());
+        let score_settings = PeerScoreSettings::new(chain_config.clone_arc(), gs_config.mesh_n());
 
         let gossip_cache = {
             let half_epoch = std::time::Duration::from_millis(
@@ -1013,7 +1013,7 @@ impl<P: Preset> Network<P> {
             )
             .map_err(Error::msg)?;
 
-        for i in 0..self.score_settings.attestation_subnet_count() {
+        for i in 0..self.score_settings.attestation_subnet_count(current_slot) {
             self.gossipsub_mut()
                 .set_topic_params(
                     get_topic(GossipKind::Attestation(i)),
