@@ -18,8 +18,8 @@ use types::{
     capella::containers::{SignedBeaconBlock as CapellaBeaconBlock, SignedBlsToExecutionChange},
     combined::{
         Attestation, AttesterSlashing, DataColumnSidecar, LightClientFinalityUpdate,
-        LightClientOptimisticUpdate, SignedAggregateAndProof, SignedBeaconBlock,
-        SignedExecutionPayloadEnvelope,
+        LightClientOptimisticUpdate, ProposerSlashing, SignedAggregateAndProof, SignedBeaconBlock,
+        SignedExecutionPayloadBid, SignedExecutionPayloadEnvelope, SignedProposerPreferences,
     },
     deneb::containers::SignedBeaconBlock as DenebBeaconBlock,
     electra::containers::{
@@ -33,15 +33,17 @@ use types::{
     gloas::containers::{
         AttesterSlashing as GloasAttesterSlashing, DataColumnSidecar as GloasDataColumnSidecar,
         PayloadAttestationMessage, SignedAggregateAndProof as GloasSignedAggregateAndProof,
-        SignedBeaconBlock as GloasSignedBeaconBlock, SignedExecutionPayloadBid,
-        SignedProposerPreferences,
+        SignedBeaconBlock as GloasSignedBeaconBlock,
+        SignedExecutionPayloadBid as GloasSignedExecutionPayloadBid,
+        SignedProposerPreferences as GloasSignedProposerPreferences,
     },
     heze::containers::SignedBeaconBlock as HezeSignedBeaconBlock,
     nonstandard::Phase,
     phase0::{
         containers::{
             Attestation as Phase0Attestation, AttesterSlashing as Phase0AttesterSlashing,
-            ProposerSlashing, SignedAggregateAndProof as Phase0SignedAggregateAndProof,
+            ProposerSlashing as Phase0ProposerSlashing,
+            SignedAggregateAndProof as Phase0SignedAggregateAndProof,
             SignedBeaconBlock as Phase0SignedBeaconBlock, SignedVoluntaryExit,
         },
         primitives::{ForkDigest, SubnetId},
@@ -77,8 +79,6 @@ pub enum PubsubMessage<P: Preset> {
     VoluntaryExit(Box<SignedVoluntaryExit>),
     /// Gossipsub message providing notification of a new proposer slashing.
     ProposerSlashing(Box<ProposerSlashing>),
-    /// Gossipsub message providing notification of a new PQ proposer slashing.
-    PqProposerSlashing(Box<PqProposerSlashing>),
     /// Gossipsub message providing notification of a new attester slashing.
     AttesterSlashing(Box<AttesterSlashing<P>>),
     /// Gossipsub message providing notification of partially aggregated sync committee signatures.
@@ -93,8 +93,6 @@ pub enum PubsubMessage<P: Preset> {
     LightClientOptimisticUpdate(Box<LightClientOptimisticUpdate<P>>),
     /// Gossipsub message providing notification of an execution payload bid.
     ExecutionPayloadBid(Arc<SignedExecutionPayloadBid<P>>),
-    /// Gossipsub message providing notification of a PQ execution payload bid.
-    PqExecutionPayloadBid(Arc<PqSignedExecutionPayloadBid<P>>),
     /// Gossipsub message providing notification of an execution payload envelope.
     ExecutionPayload(Arc<SignedExecutionPayloadEnvelope<P>>),
     /// Gossipsub message providing notification of a payload attestation message.
@@ -103,8 +101,6 @@ pub enum PubsubMessage<P: Preset> {
     PqPayloadAttestationMessage(Arc<PqPayloadAttestationMessage>),
     /// Gossipsub message providing notification of a proposer preference.
     ProposerPreferences(Arc<SignedProposerPreferences>),
-    /// Gossipsub message providing notification of a PQ proposer preference.
-    PqProposerPreferences(Arc<PqSignedProposerPreferences>),
 }
 
 // Implements the `DataTransform` trait of gossipsub to employ snappy compression
@@ -195,9 +191,7 @@ impl<P: Preset> PubsubMessage<P> {
                 GossipKind::Attestation(*subnet_id)
             }
             PubsubMessage::VoluntaryExit(_) => GossipKind::VoluntaryExit,
-            PubsubMessage::ProposerSlashing(_) | PubsubMessage::PqProposerSlashing(_) => {
-                GossipKind::ProposerSlashing
-            }
+            PubsubMessage::ProposerSlashing(_) => GossipKind::ProposerSlashing,
             PubsubMessage::AttesterSlashing(_) => GossipKind::AttesterSlashing,
             PubsubMessage::SignedContributionAndProof(_) => GossipKind::SignedContributionAndProof,
             PubsubMessage::SyncCommitteeMessage(data) => GossipKind::SyncCommitteeMessage(data.0),
@@ -206,17 +200,13 @@ impl<P: Preset> PubsubMessage<P> {
             PubsubMessage::LightClientOptimisticUpdate(_) => {
                 GossipKind::LightClientOptimisticUpdate
             }
-            PubsubMessage::ExecutionPayloadBid(_) | PubsubMessage::PqExecutionPayloadBid(_) => {
-                GossipKind::ExecutionPayloadBid
-            }
+            PubsubMessage::ExecutionPayloadBid(_) => GossipKind::ExecutionPayloadBid,
             PubsubMessage::ExecutionPayload(_) => GossipKind::ExecutionPayload,
             PubsubMessage::PayloadAttestationMessage(_)
             | PubsubMessage::PqPayloadAttestationMessage(_) => {
                 GossipKind::PayloadAttestationMessage
             }
-            PubsubMessage::ProposerPreferences(_) | PubsubMessage::PqProposerPreferences(_) => {
-                GossipKind::ProposerPreferences
-            }
+            PubsubMessage::ProposerPreferences(_) => GossipKind::ProposerPreferences,
         }
     }
 
@@ -431,15 +421,15 @@ impl<P: Preset> PubsubMessage<P> {
                         Ok(PubsubMessage::VoluntaryExit(Box::new(voluntary_exit)))
                     }
                     GossipKind::ProposerSlashing => {
-                        if is_pq_topic(fork_context, &gossip_topic) {
-                            let proposer_slashing = PqProposerSlashing::from_ssz_default(data)
-                                .map_err(|e| format!("{:?}", e))?;
-                            return Ok(PubsubMessage::PqProposerSlashing(Box::new(
-                                proposer_slashing,
-                            )));
-                        }
-                        let proposer_slashing = ProposerSlashing::from_ssz_default(data)
-                            .map_err(|e| format!("{:?}", e))?;
+                        let proposer_slashing = if is_pq_topic(fork_context, &gossip_topic) {
+                            PqProposerSlashing::from_ssz_default(data)
+                                .map(ProposerSlashing::Pq)
+                                .map_err(|e| format!("{:?}", e))?
+                        } else {
+                            Phase0ProposerSlashing::from_ssz_default(data)
+                                .map(ProposerSlashing::Phase0)
+                                .map_err(|e| format!("{:?}", e))?
+                        };
                         Ok(PubsubMessage::ProposerSlashing(Box::new(proposer_slashing)))
                     }
                     GossipKind::AttesterSlashing => {
@@ -619,7 +609,8 @@ impl<P: Preset> PubsubMessage<P> {
                         match fork_context.get_fork_from_context_bytes(gossip_topic.fork_digest) {
                             Some(Phase::Gloas | Phase::Heze) => {
                                 let execution_payload_bid = Arc::new(
-                                    SignedExecutionPayloadBid::from_ssz_default(data)
+                                    GloasSignedExecutionPayloadBid::from_ssz_default(data)
+                                        .map(SignedExecutionPayloadBid::Gloas)
                                         .map_err(|e| format!("{:?}", e))?,
                                 );
                                 Ok(PubsubMessage::ExecutionPayloadBid(execution_payload_bid))
@@ -627,9 +618,10 @@ impl<P: Preset> PubsubMessage<P> {
                             Some(Phase::Pq) => {
                                 let execution_payload_bid = Arc::new(
                                     PqSignedExecutionPayloadBid::from_ssz_default(data)
+                                        .map(SignedExecutionPayloadBid::Pq)
                                         .map_err(|e| format!("{:?}", e))?,
                                 );
-                                Ok(PubsubMessage::PqExecutionPayloadBid(execution_payload_bid))
+                                Ok(PubsubMessage::ExecutionPayloadBid(execution_payload_bid))
                             }
                             Some(
                                 Phase::Phase0
@@ -717,7 +709,8 @@ impl<P: Preset> PubsubMessage<P> {
                         match fork_context.get_fork_from_context_bytes(gossip_topic.fork_digest) {
                             Some(Phase::Gloas | Phase::Heze) => {
                                 let signed_proposer_preferences =
-                                    SignedProposerPreferences::from_ssz_default(data)
+                                    GloasSignedProposerPreferences::from_ssz_default(data)
+                                        .map(SignedProposerPreferences::Gloas)
                                         .map_err(|e| format!("{:?}", e))?;
                                 Ok(PubsubMessage::ProposerPreferences(Arc::new(
                                     signed_proposer_preferences,
@@ -726,8 +719,9 @@ impl<P: Preset> PubsubMessage<P> {
                             Some(Phase::Pq) => {
                                 let signed_proposer_preferences =
                                     PqSignedProposerPreferences::from_ssz_default(data)
+                                        .map(SignedProposerPreferences::Pq)
                                         .map_err(|e| format!("{:?}", e))?;
-                                Ok(PubsubMessage::PqProposerPreferences(Arc::new(
+                                Ok(PubsubMessage::ProposerPreferences(Arc::new(
                                     signed_proposer_preferences,
                                 )))
                             }
@@ -768,10 +762,7 @@ impl<P: Preset> PubsubMessage<P> {
             PubsubMessage::Attestation(_, attestation) => attestation.to_ssz(),
             PubsubMessage::SingleAttestation(_, attestation) => attestation.to_ssz(),
             PubsubMessage::PqSingleAttestation(_, attestation) => attestation.to_ssz(),
-            PubsubMessage::PqProposerSlashing(data) => data.to_ssz(),
-            PubsubMessage::PqExecutionPayloadBid(data) => data.to_ssz(),
             PubsubMessage::PqPayloadAttestationMessage(data) => data.to_ssz(),
-            PubsubMessage::PqProposerPreferences(data) => data.to_ssz(),
             PubsubMessage::SignedContributionAndProof(data) => data.to_ssz(),
             PubsubMessage::SyncCommitteeMessage(data) => data.1.to_ssz(),
             PubsubMessage::BlsToExecutionChange(data) => data.to_ssz(),
@@ -867,7 +858,7 @@ impl<P: Preset> std::fmt::Display for PubsubMessage<P> {
                 attestation.attester_index,
             ),
             PubsubMessage::VoluntaryExit(_data) => write!(f, "Voluntary Exit"),
-            PubsubMessage::ProposerSlashing(_) | PubsubMessage::PqProposerSlashing(_) => {
+            PubsubMessage::ProposerSlashing(_) => {
                 write!(f, "Proposer Slashing")
             }
             PubsubMessage::AttesterSlashing(_data) => write!(f, "Attester Slashing"),
@@ -894,14 +885,9 @@ impl<P: Preset> std::fmt::Display for PubsubMessage<P> {
                 write!(
                     f,
                     "Execution Payload Bid: slot: {}, parent_block_root: {:?}, builder_index: {}",
-                    data.message.slot, data.message.parent_block_root, data.message.builder_index
-                )
-            }
-            PubsubMessage::PqExecutionPayloadBid(data) => {
-                write!(
-                    f,
-                    "PQ Execution Payload Bid: slot: {}, parent_block_root: {:?}, builder_index: {}",
-                    data.message.slot, data.message.parent_block_root, data.message.builder_index
+                    data.message().slot,
+                    data.message().parent_block_root,
+                    data.message().builder_index
                 )
             }
             PubsubMessage::ExecutionPayload(data) => {
@@ -930,14 +916,8 @@ impl<P: Preset> std::fmt::Display for PubsubMessage<P> {
                 write!(
                     f,
                     "Proposer Preference: slot: {}, validator_index: {}",
-                    data.message.proposal_slot, data.message.validator_index,
-                )
-            }
-            PubsubMessage::PqProposerPreferences(data) => {
-                write!(
-                    f,
-                    "PQ Proposer Preference: slot: {}, validator_index: {}",
-                    data.message.proposal_slot, data.message.validator_index,
+                    data.message().proposal_slot,
+                    data.message().validator_index,
                 )
             }
         }
