@@ -18,8 +18,9 @@ use types::{
     capella::containers::{SignedBeaconBlock as CapellaBeaconBlock, SignedBlsToExecutionChange},
     combined::{
         Attestation, AttesterSlashing, DataColumnSidecar, LightClientFinalityUpdate,
-        LightClientOptimisticUpdate, ProposerSlashing, SignedAggregateAndProof, SignedBeaconBlock,
-        SignedExecutionPayloadBid, SignedExecutionPayloadEnvelope, SignedProposerPreferences,
+        LightClientOptimisticUpdate, PayloadAttestationMessage, ProposerSlashing,
+        SignedAggregateAndProof, SignedBeaconBlock, SignedExecutionPayloadBid,
+        SignedExecutionPayloadEnvelope, SignedProposerPreferences,
     },
     deneb::containers::SignedBeaconBlock as DenebBeaconBlock,
     electra::containers::{
@@ -32,7 +33,8 @@ use types::{
     },
     gloas::containers::{
         AttesterSlashing as GloasAttesterSlashing, DataColumnSidecar as GloasDataColumnSidecar,
-        PayloadAttestationMessage, SignedAggregateAndProof as GloasSignedAggregateAndProof,
+        PayloadAttestationMessage as GloasPayloadAttestationMessage,
+        SignedAggregateAndProof as GloasSignedAggregateAndProof,
         SignedBeaconBlock as GloasSignedBeaconBlock,
         SignedExecutionPayloadBid as GloasSignedExecutionPayloadBid,
         SignedProposerPreferences as GloasSignedProposerPreferences,
@@ -96,9 +98,7 @@ pub enum PubsubMessage<P: Preset> {
     /// Gossipsub message providing notification of an execution payload envelope.
     ExecutionPayload(Arc<SignedExecutionPayloadEnvelope<P>>),
     /// Gossipsub message providing notification of a payload attestation message.
-    PayloadAttestationMessage(Arc<PayloadAttestationMessage>),
-    /// Gossipsub message providing notification of a PQ payload attestation message.
-    PqPayloadAttestationMessage(Arc<PqPayloadAttestationMessage>),
+    PayloadAttestationMessage(PayloadAttestationMessage),
     /// Gossipsub message providing notification of a proposer preference.
     ProposerPreferences(Arc<SignedProposerPreferences>),
 }
@@ -202,10 +202,7 @@ impl<P: Preset> PubsubMessage<P> {
             }
             PubsubMessage::ExecutionPayloadBid(_) => GossipKind::ExecutionPayloadBid,
             PubsubMessage::ExecutionPayload(_) => GossipKind::ExecutionPayload,
-            PubsubMessage::PayloadAttestationMessage(_)
-            | PubsubMessage::PqPayloadAttestationMessage(_) => {
-                GossipKind::PayloadAttestationMessage
-            }
+            PubsubMessage::PayloadAttestationMessage(_) => GossipKind::PayloadAttestationMessage,
             PubsubMessage::ProposerPreferences(_) => GossipKind::ProposerPreferences,
         }
     }
@@ -674,11 +671,11 @@ impl<P: Preset> PubsubMessage<P> {
                         match fork_context.get_fork_from_context_bytes(gossip_topic.fork_digest) {
                             Some(Phase::Gloas | Phase::Heze) => {
                                 let payload_attestation = Arc::new(
-                                    PayloadAttestationMessage::from_ssz_default(data)
+                                    GloasPayloadAttestationMessage::from_ssz_default(data)
                                         .map_err(|e| format!("{:?}", e))?,
                                 );
                                 Ok(PubsubMessage::PayloadAttestationMessage(
-                                    payload_attestation,
+                                    payload_attestation.into(),
                                 ))
                             }
                             Some(Phase::Pq) => {
@@ -686,8 +683,8 @@ impl<P: Preset> PubsubMessage<P> {
                                     PqPayloadAttestationMessage::from_ssz_default(data)
                                         .map_err(|e| format!("{:?}", e))?,
                                 );
-                                Ok(PubsubMessage::PqPayloadAttestationMessage(
-                                    payload_attestation,
+                                Ok(PubsubMessage::PayloadAttestationMessage(
+                                    payload_attestation.into(),
                                 ))
                             }
                             Some(
@@ -762,7 +759,6 @@ impl<P: Preset> PubsubMessage<P> {
             PubsubMessage::Attestation(_, attestation) => attestation.to_ssz(),
             PubsubMessage::SingleAttestation(_, attestation) => attestation.to_ssz(),
             PubsubMessage::PqSingleAttestation(_, attestation) => attestation.to_ssz(),
-            PubsubMessage::PqPayloadAttestationMessage(data) => data.to_ssz(),
             PubsubMessage::SignedContributionAndProof(data) => data.to_ssz(),
             PubsubMessage::SyncCommitteeMessage(data) => data.1.to_ssz(),
             PubsubMessage::BlsToExecutionChange(data) => data.to_ssz(),
@@ -902,14 +898,9 @@ impl<P: Preset> std::fmt::Display for PubsubMessage<P> {
                 write!(
                     f,
                     "Payload Attestation: slot: {}, beacon_block_root: {:?}, validator_index: {}",
-                    data.data.slot, data.data.beacon_block_root, data.validator_index
-                )
-            }
-            PubsubMessage::PqPayloadAttestationMessage(data) => {
-                write!(
-                    f,
-                    "PQ Payload Attestation: slot: {}, beacon_block_root: {:?}, validator_index: {}",
-                    data.data.slot, data.data.beacon_block_root, data.validator_index
+                    data.data().slot,
+                    data.data().beacon_block_root,
+                    data.validator_index()
                 )
             }
             PubsubMessage::ProposerPreferences(data) => {
@@ -967,6 +958,21 @@ mod tests {
             .expect("default attestation should encode");
 
         assert_eq!(decode_in_pq(GossipKind::Attestation(0), &data), Ok(message));
+    }
+
+    #[test]
+    fn pq_payload_attestation_message_round_trips() {
+        let message = PubsubMessage::<Mainnet>::PayloadAttestationMessage(
+            Arc::new(PqPayloadAttestationMessage::default()).into(),
+        );
+        let data = message
+            .encode(GossipEncoding::default())
+            .expect("default message should encode");
+
+        assert_eq!(
+            decode_in_pq(GossipKind::PayloadAttestationMessage, &data),
+            Ok(message),
+        );
     }
 
     #[test]
