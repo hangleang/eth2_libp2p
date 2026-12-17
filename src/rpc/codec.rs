@@ -119,6 +119,9 @@ impl<P: Preset> SSZSnappyInboundCodec<P> {
                         SupportedProtocol::MetaDataV3 => res
                             .metadata_v3(&self.fork_context.chain_config())
                             .to_ssz()?,
+                        SupportedProtocol::MetaDataV4 => res
+                            .metadata_v4(&self.fork_context.chain_config())
+                            .to_ssz()?,
                         _ => unreachable!(
                             "We only send metadata responses on negotiating metadata requests"
                         ),
@@ -206,6 +209,9 @@ impl<P: Preset> Decoder for SSZSnappyInboundCodec<P> {
         }
         if self.protocol.versioned_protocol == SupportedProtocol::MetaDataV3 {
             return Ok(Some(RequestType::MetaData(MetadataRequest::new_v3())));
+        }
+        if self.protocol.versioned_protocol == SupportedProtocol::MetaDataV4 {
+            return Ok(Some(RequestType::MetaData(MetadataRequest::new_v4())));
         }
         let Some(length) = handle_length(&mut self.inner, &mut self.len, src)? else {
             return Ok(None);
@@ -681,6 +687,15 @@ fn handle_rpc_request<P: Preset>(
         }
         // MetaData requests return early from InboundUpgrade and do not reach the decoder.
         // Handle this case just for completeness.
+        SupportedProtocol::MetaDataV4 => {
+            if !decoded_buffer.is_empty() {
+                Err(RPCError::InternalError(
+                    "Metadata requests shouldn't reach decoder",
+                ))
+            } else {
+                Ok(Some(RequestType::MetaData(MetadataRequest::new_v4())))
+            }
+        }
         SupportedProtocol::MetaDataV3 => {
             if !decoded_buffer.is_empty() {
                 Err(RPCError::InternalError(
@@ -1101,7 +1116,10 @@ fn handle_rpc_response<P: Preset>(
                 ),
             )),
         },
-        // MetaData V2/V3 responses have no context bytes, so behave similarly to V1 responses
+        // MetaData V2/V3/V4 responses have no context bytes, so behave similarly to V1 responses
+        SupportedProtocol::MetaDataV4 => Ok(Some(RpcSuccessResponse::MetaData(Arc::new(
+            MetaData::V4(MetaDataV4::from_ssz_default(decoded_buffer)?),
+        )))),
         SupportedProtocol::MetaDataV3 => Ok(Some(RpcSuccessResponse::MetaData(Arc::new(
             MetaData::V3(MetaDataV3::from_ssz_default(decoded_buffer)?),
         )))),
@@ -1458,6 +1476,15 @@ mod tests {
             seq_number: 1,
             attnets: EnrAttestationBitfield::default(),
             syncnets: EnrSyncCommitteeBitfield::default(),
+            custody_group_count: config.custody_requirement,
+        })
+        .into()
+    }
+
+    fn metadata_v4(config: &Config) -> Arc<MetaData> {
+        MetaData::V4(MetaDataV4 {
+            seq_number: 1,
+            attnets: EnrAttestationBitfield::default(),
             custody_group_count: config.custody_requirement,
         })
         .into()
@@ -2149,6 +2176,34 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_encode_then_decode_metadata_v4() {
+        let config = Arc::new(Config::mainnet().start_and_stay_in(Phase::Pq));
+
+        // The node keeps its metadata as V3.
+        for message in [metadata_v3(&config), metadata_v4(&config)] {
+            assert_eq!(
+                encode_then_decode_response::<Mainnet>(
+                    &config,
+                    SupportedProtocol::MetaDataV4,
+                    RpcResponse::Success(RpcSuccessResponse::MetaData(message)),
+                    Phase::Pq,
+                ),
+                Ok(Some(RpcSuccessResponse::MetaData(metadata_v4(&config))))
+            );
+        }
+
+        assert_eq!(
+            encode_then_decode_response::<Mainnet>(
+                &config,
+                SupportedProtocol::MetaDataV3,
+                RpcResponse::Success(RpcSuccessResponse::MetaData(metadata_v4(&config))),
+                Phase::Pq,
+            ),
+            Ok(Some(RpcSuccessResponse::MetaData(metadata_v3(&config))))
+        );
+    }
+
     // Test RPCResponse encoding/decoding for V2 messages
     #[test]
     fn test_context_bytes_v2() {
@@ -2362,6 +2417,7 @@ mod tests {
             RequestType::DataColumnsByRoot(dcbroot_request::<Mainnet>(&config)),
             RequestType::MetaData(MetadataRequest::new_v2()),
             RequestType::MetaData(MetadataRequest::new_v3()),
+            RequestType::MetaData(MetadataRequest::new_v4()),
         ];
         for req in requests.iter() {
             for fork_name in phases() {

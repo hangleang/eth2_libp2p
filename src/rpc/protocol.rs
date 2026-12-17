@@ -315,6 +315,7 @@ pub enum SupportedProtocol {
     MetaDataV1,
     MetaDataV2,
     MetaDataV3,
+    MetaDataV4,
     LightClientBootstrapV1,
     LightClientOptimisticUpdateV1,
     LightClientFinalityUpdateV1,
@@ -341,6 +342,7 @@ impl SupportedProtocol {
             SupportedProtocol::MetaDataV1 => "1",
             SupportedProtocol::MetaDataV2 => "2",
             SupportedProtocol::MetaDataV3 => "3",
+            SupportedProtocol::MetaDataV4 => "4",
             SupportedProtocol::LightClientBootstrapV1 => "1",
             SupportedProtocol::LightClientOptimisticUpdateV1 => "1",
             SupportedProtocol::LightClientFinalityUpdateV1 => "1",
@@ -371,6 +373,7 @@ impl SupportedProtocol {
             SupportedProtocol::MetaDataV1 => Protocol::MetaData,
             SupportedProtocol::MetaDataV2 => Protocol::MetaData,
             SupportedProtocol::MetaDataV3 => Protocol::MetaData,
+            SupportedProtocol::MetaDataV4 => Protocol::MetaData,
             SupportedProtocol::LightClientBootstrapV1 => Protocol::LightClientBootstrap,
             SupportedProtocol::LightClientOptimisticUpdateV1 => {
                 Protocol::LightClientOptimisticUpdate
@@ -392,6 +395,9 @@ impl SupportedProtocol {
             ProtocolId::new(Self::BlocksByRootV1, Encoding::SSZSnappy),
             ProtocolId::new(Self::PingV1, Encoding::SSZSnappy),
         ];
+        if fork_context.fork_exists(Phase::Pq) {
+            supported.push(ProtocolId::new(Self::MetaDataV4, Encoding::SSZSnappy));
+        }
         if fork_context.chain_config().is_peerdas_scheduled() {
             supported.extend_from_slice(&[
                 // V3 variants have higher preference for protocol negotation
@@ -642,6 +648,7 @@ impl ProtocolId {
             | SupportedProtocol::MetaDataV1
             | SupportedProtocol::MetaDataV2
             | SupportedProtocol::MetaDataV3
+            | SupportedProtocol::MetaDataV4
             | SupportedProtocol::GoodbyeV1 => false,
         }
     }
@@ -708,6 +715,9 @@ where
                 }
                 SupportedProtocol::MetaDataV3 => {
                     Ok((RequestType::MetaData(MetadataRequest::new_v3()), socket))
+                }
+                SupportedProtocol::MetaDataV4 => {
+                    Ok((RequestType::MetaData(MetadataRequest::new_v4()), socket))
                 }
                 SupportedProtocol::LightClientOptimisticUpdateV1 => {
                     Ok((RequestType::LightClientOptimisticUpdate, socket))
@@ -816,6 +826,7 @@ impl<P: Preset> RequestType<P> {
                 MetadataRequest::V1(_) => SupportedProtocol::MetaDataV1,
                 MetadataRequest::V2(_) => SupportedProtocol::MetaDataV2,
                 MetadataRequest::V3(_) => SupportedProtocol::MetaDataV3,
+                MetadataRequest::V4(_) => SupportedProtocol::MetaDataV4,
             },
             RequestType::LightClientBootstrap(_) => SupportedProtocol::LightClientBootstrapV1,
             RequestType::LightClientOptimisticUpdate => {
@@ -906,6 +917,13 @@ impl<P: Preset> RequestType<P> {
                 SupportedProtocol::PingV1,
                 Encoding::SSZSnappy,
             )],
+            // Peers that do not serve V4 yet still answer the earlier versions.
+            RequestType::MetaData(MetadataRequest::V4(_)) => vec![
+                ProtocolId::new(SupportedProtocol::MetaDataV4, Encoding::SSZSnappy),
+                ProtocolId::new(SupportedProtocol::MetaDataV3, Encoding::SSZSnappy),
+                ProtocolId::new(SupportedProtocol::MetaDataV2, Encoding::SSZSnappy),
+                ProtocolId::new(SupportedProtocol::MetaDataV1, Encoding::SSZSnappy),
+            ],
             RequestType::MetaData(_) => vec![
                 ProtocolId::new(SupportedProtocol::MetaDataV3, Encoding::SSZSnappy),
                 ProtocolId::new(SupportedProtocol::MetaDataV2, Encoding::SSZSnappy),
@@ -1230,6 +1248,8 @@ mod tests {
             ExecutionPayloadEnvelopesByRangeV1 | ExecutionPayloadEnvelopesByRootV1 => {
                 fork_context.fork_exists(Phase::Gloas)
             }
+
+            MetaDataV4 => fork_context.fork_exists(Phase::Pq),
 
             // Light client protocols are not in currently_supported()
             LightClientBootstrapV1

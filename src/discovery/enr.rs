@@ -16,7 +16,7 @@ use std::io::prelude::*;
 use std::path::Path;
 use std::str::FromStr;
 use tracing::{debug, warn};
-use types::{config::Config as ChainConfig, preset::Preset};
+use types::{config::Config as ChainConfig, nonstandard::Phase, preset::Preset};
 
 use super::enr_ext::{EnrExt, QUIC_ENR_KEY, QUIC6_ENR_KEY};
 
@@ -170,6 +170,7 @@ pub fn build_or_load_enr<P: Preset>(
     local_key: Keypair,
     config: &NetworkConfig,
     enr_fork_id: &EnrForkId,
+    phase: Phase,
     custody_group_count: u64,
     next_fork_digest: ForkDigest,
 ) -> Result<Enr> {
@@ -182,6 +183,7 @@ pub fn build_or_load_enr<P: Preset>(
         &enr_key,
         config,
         enr_fork_id,
+        phase,
         custody_group_count,
         next_fork_digest,
     )?;
@@ -196,6 +198,7 @@ pub fn build_enr(
     enr_key: &CombinedKey,
     config: &NetworkConfig,
     enr_fork_id: &EnrForkId,
+    phase: Phase,
     custody_group_count: u64,
     next_fork_digest: ForkDigest,
 ) -> Result<Enr> {
@@ -285,9 +288,12 @@ pub fn build_enr(
     builder.add_value::<Bytes>(ATTESTATION_BITFIELD_ENR_KEY, &bitfield.to_ssz()?.into());
 
     // set the "syncnets" field on our ENR
-    let bitfield = EnrSyncCommitteeBitfield::default();
+    // PQ has no sync committees.
+    if phase < Phase::Pq {
+        let bitfield = EnrSyncCommitteeBitfield::default();
 
-    builder.add_value::<Bytes>(SYNC_COMMITTEE_BITFIELD_ENR_KEY, &bitfield.to_ssz()?.into());
+        builder.add_value::<Bytes>(SYNC_COMMITTEE_BITFIELD_ENR_KEY, &bitfield.to_ssz()?.into());
+    }
 
     // only set `cgc` and `nfd` if PeerDAS fork (Fulu) epoch has been scheduled
     if chain_config.is_peerdas_scheduled() {
@@ -379,6 +385,7 @@ mod test {
     fn build_enr_with_config(
         chain_config: &ChainConfig,
         config: NetworkConfig,
+        phase: Phase,
         custody_group_count: u64,
     ) -> (Enr, CombinedKey) {
         let keypair = libp2p::identity::secp256k1::Keypair::generate();
@@ -389,6 +396,7 @@ mod test {
             &enr_key,
             &config,
             &enr_fork_id,
+            phase,
             custody_group_count,
             ForkDigest::default(),
         )
@@ -402,6 +410,7 @@ mod test {
         let enr = build_enr_with_config(
             &chain_config,
             NetworkConfig::default(),
+            Phase::Fulu,
             chain_config.custody_requirement,
         )
         .0;
@@ -412,7 +421,7 @@ mod test {
     fn custody_group_value() {
         let config = NetworkConfig::default();
         let chain_config = make_fulu_config();
-        let enr = build_enr_with_config(&chain_config, config, 42).0;
+        let enr = build_enr_with_config(&chain_config, config, Phase::Fulu, 42).0;
 
         assert_eq!(enr.custody_group_count(&chain_config).unwrap(), 42);
     }
@@ -420,11 +429,22 @@ mod test {
     #[test]
     fn test_encode_decode_eth2_enr() {
         let chain_config = make_fulu_config();
-        let (enr, _key) = build_enr_with_config(&chain_config, NetworkConfig::default(), 4);
+        let (enr, _key) =
+            build_enr_with_config(&chain_config, NetworkConfig::default(), Phase::Fulu, 4);
         // Check all Eth2 Mappings are decodeable
         enr.eth2().unwrap();
         enr.attestation_bitfield().unwrap();
         enr.sync_committee_bitfield().unwrap();
+    }
+
+    #[test]
+    fn pq_enr_has_no_syncnets() {
+        let chain_config = make_fulu_config();
+        let (enr, _key) =
+            build_enr_with_config(&chain_config, NetworkConfig::default(), Phase::Pq, 4);
+
+        enr.attestation_bitfield().unwrap();
+        assert!(enr.get_raw_rlp(SYNC_COMMITTEE_BITFIELD_ENR_KEY).is_none());
     }
 
     #[test]

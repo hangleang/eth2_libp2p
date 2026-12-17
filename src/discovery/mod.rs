@@ -176,6 +176,9 @@ pub struct Discovery<P: Preset> {
     /// static lifetime.
     discv5: Discv5,
 
+    /// The key of the local ENR. `Discv5` cannot remove ENR fields itself.
+    enr_key: CombinedKey,
+
     /// A collection of network constants that can be read from other threads.
     network_globals: Arc<NetworkGlobals>,
 
@@ -222,9 +225,10 @@ impl<P: Preset> Discovery<P> {
         );
 
         // convert the keypair into an ENR key
-        let enr_key: CombinedKey = CombinedKey::from_libp2p(local_key).map_err(Error::msg)?;
+        let enr_key = CombinedKey::from_libp2p(local_key.clone()).map_err(Error::msg)?;
+        let discv5_key = CombinedKey::from_libp2p(local_key).map_err(Error::msg)?;
 
-        let mut discv5 = Discv5::new(local_enr, enr_key, config.discv5_config.clone())
+        let mut discv5 = Discv5::new(local_enr, discv5_key, config.discv5_config.clone())
             .map_err(|e| anyhow!("Discv5 service failed. Error: {:?}", e))?;
 
         // Add bootnodes to routing table
@@ -340,6 +344,7 @@ impl<P: Preset> Discovery<P> {
             queued_queries: VecDeque::with_capacity(10),
             active_queries: FuturesUnordered::new(),
             discv5,
+            enr_key,
             event_stream,
             started: !config.disable_discovery,
             update_ports,
@@ -542,6 +547,14 @@ impl<P: Preset> Discovery<P> {
             Subnet::SyncCommittee(id) => {
                 let id = id as usize;
 
+                // The field is gone from PQ on.
+                if local_enr
+                    .get_raw_rlp(SYNC_COMMITTEE_BITFIELD_ENR_KEY)
+                    .is_none()
+                {
+                    return Ok(());
+                }
+
                 let mut current_bitfield =
                     local_enr.sync_committee_bitfield().map_err(Error::msg)?;
 
@@ -587,6 +600,22 @@ impl<P: Preset> Discovery<P> {
             .map_err(|e| anyhow!("{:?}", e))?;
 
         // replace the global version with discovery version
+        *self.network_globals.local_enr.write() = self.discv5.local_enr();
+
+        // persist modified enr to disk
+        enr::save_enr_to_disk(self.enr_dir.as_deref(), &self.local_enr());
+        Ok(())
+    }
+
+    /// Removes the `syncnets` field from our local ENR.
+    pub fn remove_enr_syncnets(&mut self) -> Result<()> {
+        self.discv5
+            .external_enr()
+            .write()
+            .remove_key(SYNC_COMMITTEE_BITFIELD_ENR_KEY, &self.enr_key)
+            .map_err(|e| anyhow!("{:?}", e))?;
+
+        // replace the global version
         *self.network_globals.local_enr.write() = self.discv5.local_enr();
 
         // persist modified enr to disk
@@ -1251,7 +1280,7 @@ mod tests {
     };
     use libp2p::identity::secp256k1;
     use std_ext::ArcExt as _;
-    use types::preset::Mainnet;
+    use types::{nonstandard::Phase, preset::Mainnet};
 
     async fn build_discovery() -> Discovery<Mainnet> {
         let chain_config = Arc::new(ChainConfig::mainnet());
@@ -1265,6 +1294,7 @@ mod tests {
             &enr_key,
             &config,
             &EnrForkId::default(),
+            Phase::Phase0,
             chain_config.custody_requirement,
             ForkDigest::default(),
         )
@@ -1287,6 +1317,25 @@ mod tests {
         Discovery::new(chain_config, keypair, &config, Arc::new(globals))
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_remove_enr_syncnets() {
+        let mut discovery = build_discovery().await;
+
+        discovery.local_enr().sync_committee_bitfield().unwrap();
+        discovery.remove_enr_syncnets().unwrap();
+
+        // Late subnet updates do not bring the field back.
+        discovery
+            .update_enr_bitfield(Subnet::SyncCommittee(1), true)
+            .unwrap();
+
+        for enr in [discovery.local_enr(), discovery.network_globals.local_enr()] {
+            assert!(enr.verify());
+            assert!(enr.get_raw_rlp(SYNC_COMMITTEE_BITFIELD_ENR_KEY).is_none());
+            enr.attestation_bitfield().unwrap();
+        }
     }
 
     #[tokio::test]

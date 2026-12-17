@@ -210,6 +210,7 @@ pub enum MetadataRequest<P: Preset> {
     V1(MetadataRequestV1<P>),
     V2(MetadataRequestV2<P>),
     V3(MetadataRequestV3<P>),
+    V4(MetadataRequestV4<P>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -224,6 +225,11 @@ pub struct MetadataRequestV2<P: Preset> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MetadataRequestV3<P: Preset> {
+    _phantom_data: PhantomData<P>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MetadataRequestV4<P: Preset> {
     _phantom_data: PhantomData<P>,
 }
 
@@ -245,6 +251,12 @@ impl<P: Preset> MetadataRequest<P> {
             _phantom_data: PhantomData,
         })
     }
+
+    pub fn new_v4() -> Self {
+        Self::V4(MetadataRequestV4 {
+            _phantom_data: PhantomData,
+        })
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Debug)]
@@ -252,6 +264,7 @@ pub enum MetaData {
     V1(MetaDataV1),
     V2(MetaDataV2),
     V3(MetaDataV3),
+    V4(MetaDataV4),
 }
 
 impl MetaData {
@@ -260,6 +273,7 @@ impl MetaData {
             Self::V1(meta_data) => meta_data.seq_number,
             Self::V2(meta_data) => meta_data.seq_number,
             Self::V3(meta_data) => meta_data.seq_number,
+            Self::V4(meta_data) => meta_data.seq_number,
         }
     }
 
@@ -268,12 +282,13 @@ impl MetaData {
             Self::V1(meta_data) => meta_data.attnets,
             Self::V2(meta_data) => meta_data.attnets,
             Self::V3(meta_data) => meta_data.attnets,
+            Self::V4(meta_data) => meta_data.attnets,
         }
     }
 
     pub fn syncnets(self) -> Option<EnrSyncCommitteeBitfield> {
         match self {
-            Self::V1(_) => None,
+            Self::V1(_) | Self::V4(_) => None,
             Self::V2(meta_data) => Some(meta_data.syncnets),
             Self::V3(meta_data) => Some(meta_data.syncnets),
         }
@@ -284,6 +299,7 @@ impl MetaData {
             Self::V1(meta_data) => &mut meta_data.seq_number,
             Self::V2(meta_data) => &mut meta_data.seq_number,
             Self::V3(meta_data) => &mut meta_data.seq_number,
+            Self::V4(meta_data) => &mut meta_data.seq_number,
         }
     }
 
@@ -292,12 +308,13 @@ impl MetaData {
             Self::V1(meta_data) => &mut meta_data.attnets,
             Self::V2(meta_data) => &mut meta_data.attnets,
             Self::V3(meta_data) => &mut meta_data.attnets,
+            Self::V4(meta_data) => &mut meta_data.attnets,
         }
     }
 
     pub fn syncnets_mut(&mut self) -> Option<&mut EnrSyncCommitteeBitfield> {
         match self {
-            Self::V1(_) => None,
+            Self::V1(_) | Self::V4(_) => None,
             Self::V2(meta_data) => Some(&mut meta_data.syncnets),
             Self::V3(meta_data) => Some(&mut meta_data.syncnets),
         }
@@ -307,6 +324,7 @@ impl MetaData {
         match self {
             Self::V1(_) | Self::V2(_) => None,
             Self::V3(meta_data) => Some(meta_data.custody_group_count),
+            Self::V4(meta_data) => Some(meta_data.custody_group_count),
         }
     }
 
@@ -314,6 +332,7 @@ impl MetaData {
         match self {
             Self::V1(_) | Self::V2(_) => None,
             Self::V3(meta_data) => Some(&mut meta_data.custody_group_count),
+            Self::V4(meta_data) => Some(&mut meta_data.custody_group_count),
         }
     }
 }
@@ -354,6 +373,19 @@ pub struct MetaDataV3 {
     pub custody_group_count: u64,
 }
 
+/// `MetaData` without `syncnets`, from PQ on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Ssz)]
+#[serde(deny_unknown_fields)]
+#[ssz(derive_hash = false)]
+pub struct MetaDataV4 {
+    /// A sequential counter indicating when data gets modified.
+    pub seq_number: u64,
+    /// The persistent attestation subnet bitfield.
+    pub attnets: EnrAttestationBitfield,
+    /// The node's custody group count.
+    pub custody_group_count: u64,
+}
+
 impl MetaData {
     /// Returns a V1 MetaData response from self.
     pub fn metadata_v1(&self) -> Self {
@@ -366,6 +398,10 @@ impl MetaData {
             MetaData::V3(metadata) => MetaData::V1(MetaDataV1 {
                 seq_number: metadata.seq_number,
                 attnets: metadata.attnets.clone(),
+            }),
+            MetaData::V4(metadata) => MetaData::V1(MetaDataV1 {
+                seq_number: metadata.seq_number,
+                attnets: metadata.attnets,
             }),
         }
     }
@@ -383,6 +419,11 @@ impl MetaData {
                 seq_number: metadata.seq_number,
                 attnets: metadata.attnets.clone(),
                 syncnets: metadata.syncnets.clone(),
+            }),
+            MetaData::V4(metadata) => MetaData::V2(MetaDataV2 {
+                seq_number: metadata.seq_number,
+                attnets: metadata.attnets,
+                syncnets: Default::default(),
             }),
         }
     }
@@ -403,7 +444,24 @@ impl MetaData {
                 custody_group_count: chain_config.custody_requirement,
             }),
             md @ MetaData::V3(_) => md.clone(),
+            MetaData::V4(metadata) => MetaData::V3(MetaDataV3 {
+                seq_number: metadata.seq_number,
+                attnets: metadata.attnets,
+                syncnets: Default::default(),
+                custody_group_count: metadata.custody_group_count,
+            }),
         }
+    }
+
+    /// Returns a V4 MetaData response from self by filling unavailable fields with default.
+    pub fn metadata_v4(&self, chain_config: &ChainConfig) -> Self {
+        MetaData::V4(MetaDataV4 {
+            seq_number: self.seq_number(),
+            attnets: self.attnets(),
+            custody_group_count: self
+                .custody_group_count()
+                .unwrap_or(chain_config.custody_requirement),
+        })
     }
 
     pub fn to_ssz(&self) -> Result<Vec<u8>, WriteError> {
@@ -411,6 +469,7 @@ impl MetaData {
             MetaData::V1(md) => md.to_ssz(),
             MetaData::V2(md) => md.to_ssz(),
             MetaData::V3(md) => md.to_ssz(),
+            MetaData::V4(md) => md.to_ssz(),
         }
     }
 }

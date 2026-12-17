@@ -204,6 +204,7 @@ impl<P: Preset> Network<P> {
             local_keypair.clone(),
             &config,
             &ctx.enr_fork_id,
+            ctx.fork_context.current_fork_name(),
             custody_group_count,
             next_fork_digest,
         )?;
@@ -1186,6 +1187,13 @@ impl<P: Preset> Network<P> {
 
     /// Updates the local ENR's "eth2" field with the latest EnrForkId.
     pub fn update_fork_version(&mut self, enr_fork_id: EnrForkId) {
+        // PQ has no sync committees.
+        if self.fork_context.current_fork_name() >= Phase::Pq
+            && let Err(e) = self.discovery_mut().remove_enr_syncnets()
+        {
+            exception!(error = ?e, "Could not remove syncnets from ENR");
+        }
+
         self.discovery_mut().update_eth2_enr(enr_fork_id.clone());
 
         // update the local reference
@@ -1209,11 +1217,12 @@ impl<P: Preset> Network<P> {
             .attestation_bitfield()
             .expect("Local discovery must have attestation bitfield");
 
+        // From PQ on the ENR has no sync committee bitfield.
         let local_syncnets = self
             .discovery_mut()
             .local_enr()
             .sync_committee_bitfield()
-            .expect("Local discovery must have sync committee bitfield");
+            .unwrap_or_default();
 
         // write lock scope
         let mut meta_data_w = self.network_globals.local_metadata.write();
@@ -1257,7 +1266,9 @@ impl<P: Preset> Network<P> {
 
     /// Sends a METADATA request to a peer.
     fn send_meta_data_request(&mut self, peer_id: PeerId) {
-        let event = if self.network_globals.config.is_peerdas_scheduled() {
+        let event = if self.fork_context.current_fork_name() >= Phase::Pq {
+            RequestType::MetaData(MetadataRequest::new_v4())
+        } else if self.network_globals.config.is_peerdas_scheduled() {
             // Nodes with higher custody will probably start advertising it
             // before peerdas is activated
             RequestType::MetaData(MetadataRequest::new_v3())
