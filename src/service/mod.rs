@@ -850,6 +850,7 @@ impl<P: Preset> Network<P> {
             .write()
             .insert(topic.clone());
 
+        let gossip_topic = topic.clone();
         let topic: Topic = topic.into();
 
         match self.gossipsub_mut().subscribe(&topic) {
@@ -857,11 +858,64 @@ impl<P: Preset> Network<P> {
                 warn!(%topic, error = ?e, "Failed to subscribe to topic");
                 false
             }
-            Ok(_) => {
+            Ok(changed) => {
                 debug!(%topic, "Subscribed to topic");
+
+                if changed {
+                    self.attestation_subscription_changed(&gossip_topic, true);
+                }
+
                 true
             }
         }
+    }
+
+    fn attestation_subscription_changed(&self, topic: &GossipTopic, subscribed: bool) {
+        if let GossipKind::Attestation(subnet_id) = topic.kind() {
+            pq_telemetry::attestation_subscription_changed(
+                topic.fork_digest,
+                *subnet_id,
+                subscribed,
+                || {
+                    self.attestation_subnets()
+                        .into_iter()
+                        .filter(|(fork_digest, _)| *fork_digest == topic.fork_digest)
+                        .map(|(_, subnet_id)| subnet_id)
+                        .collect()
+                },
+            );
+        }
+    }
+
+    // The attestation subnets Gossipsub is subscribed to, by fork digest.
+    fn attestation_subnets(&self) -> Vec<(ForkDigest, u64)> {
+        self.gossipsub()
+            .topics()
+            .filter_map(|topic| GossipTopic::decode(topic.as_str()).ok())
+            .filter_map(|topic| match topic.kind() {
+                GossipKind::Attestation(subnet_id) => Some((topic.fork_digest, *subnet_id)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Snapshots the effective attestation subnet subscriptions once per epoch, for telemetry.
+    pub fn attestation_subscription_tick(&self) {
+        pq_telemetry::attestation_subscription_tick(|| {
+            let mut by_digest = vec![(self.enr_fork_id.fork_digest, vec![])];
+
+            for (fork_digest, subnet_id) in self.attestation_subnets() {
+                match by_digest
+                    .iter_mut()
+                    .find(|(tracked, _)| *tracked == fork_digest)
+                {
+                    Some((_, subnets)) => subnets.push(subnet_id),
+                    None => by_digest.push((fork_digest, vec![subnet_id])),
+                }
+            }
+
+            by_digest
+        });
     }
 
     /// Unsubscribe from a gossipsub topic.
@@ -876,7 +930,13 @@ impl<P: Preset> Network<P> {
         let libp2p_topic: Topic = topic.clone().into();
 
         debug!(%topic, "Unsubscribed to topic");
-        self.gossipsub_mut().unsubscribe(&libp2p_topic)
+        let changed = self.gossipsub_mut().unsubscribe(&libp2p_topic);
+
+        if changed {
+            self.attestation_subscription_changed(&topic, false);
+        }
+
+        changed
     }
 
     /// Publishes message on the pubsub (gossipsub) behaviour, choosing the encoding.
@@ -884,7 +944,50 @@ impl<P: Preset> Network<P> {
         self.publish_with_digest(message, self.enr_fork_id.fork_digest);
     }
 
+    fn telemetry_published(
+        message: &PubsubMessage<P>,
+        cl_object: Option<&(usize, pq_telemetry::ClObject)>,
+        topic: &str,
+        invoked: Option<pq_telemetry::Point>,
+        result: &pq_telemetry::PublishResult,
+    ) {
+        if let Some((key, object)) = cl_object {
+            let cl_publication =
+                pq_telemetry::object_published(*key, topic, object, invoked, result);
+
+            if let pq_telemetry::ClObject::Block {
+                slot,
+                proposer_index,
+            } = *object
+            {
+                pq_telemetry::block_published(
+                    slot,
+                    proposer_index,
+                    cl_publication,
+                    invoked,
+                    result,
+                );
+            }
+        }
+
+        if let PubsubMessage::PqSingleAttestation(subnet_id, attestation) = message {
+            pq_telemetry::attestation_published(topic, attestation, *subnet_id, invoked, result);
+        }
+    }
+
     pub fn publish_with_digest(&mut self, message: PubsubMessage<P>, digest: ForkDigest) {
+        let cl_object = match &message {
+            PubsubMessage::BeaconBlock(block) => Some((
+                Arc::as_ptr(block) as usize,
+                pq_telemetry::ClObject::from(block.as_ref()),
+            )),
+            PubsubMessage::ExecutionPayload(envelope) => Some((
+                Arc::as_ptr(envelope) as usize,
+                pq_telemetry::ClObject::from(envelope.as_ref()),
+            )),
+            _ => None,
+        };
+
         for topic in message.topics(GossipEncoding::default(), digest) {
             let message_data = match message.encode(GossipEncoding::default()) {
                 Ok(message) => message,
@@ -894,14 +997,44 @@ impl<P: Preset> Network<P> {
                         "Could not publish message due to write error"
                     );
 
+                    Self::telemetry_published(
+                        &message,
+                        cl_object.as_ref(),
+                        &String::from(topic),
+                        None,
+                        &pq_telemetry::PublishResult::EncodeError,
+                    );
+
                     return;
                 }
             };
 
-            if let Err(e) = self
+            let requested = pq_telemetry::now();
+
+            let result = self
                 .gossipsub_mut()
-                .publish(Topic::from(topic.clone()), message_data.clone())
-            {
+                .publish(Topic::from(topic.clone()), message_data.clone());
+
+            Self::telemetry_published(
+                &message,
+                cl_object.as_ref(),
+                &String::from(topic.clone()),
+                requested,
+                &match &result {
+                    Ok(message_id) => pq_telemetry::PublishResult::Accepted(&message_id.0),
+                    Err(PublishError::Duplicate) => pq_telemetry::PublishResult::Duplicate,
+                    Err(PublishError::NoPeersSubscribedToTopic) => {
+                        pq_telemetry::PublishResult::NoPeers
+                    }
+                    Err(PublishError::AllQueuesFull(_)) => pq_telemetry::PublishResult::QueueFull,
+                    Err(PublishError::TransformFailed(_)) => {
+                        pq_telemetry::PublishResult::EncodeError
+                    }
+                    Err(_) => pq_telemetry::PublishResult::Other,
+                },
+            );
+
+            if let Err(e) = result {
                 match e {
                     PublishError::Duplicate => {
                         debug!(
