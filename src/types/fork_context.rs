@@ -203,6 +203,7 @@ impl ForkContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use enum_iterator::Sequence as _;
     use types::{
         config::{BlobScheduleEntry, Config},
         phase0::consts::GENESIS_EPOCH,
@@ -278,19 +279,20 @@ mod tests {
     fn test_next_fork_digest_zero_after_runtime_transition_to_last_fork() {
         let chain_config = make_chain_config();
         let genesis_root = H256::zero();
-        // Start at Gloas (epoch 7)
-        let gloas_slot =
-            misc::compute_start_slot_at_epoch::<Mainnet>(chain_config.gloas_fork_epoch + 1)
+        // Start at the last regular fork, which `rapid_upgrade` schedules before the BPO forks
+        let last_phase = Phase::last().expect("there is at least one phase");
+        let last_fork_slot =
+            misc::compute_start_slot_at_epoch::<Mainnet>(chain_config.fork_epoch(last_phase) + 1)
                 .saturating_sub(1);
 
-        let context = ForkContext::new::<Mainnet>(&chain_config, gloas_slot, genesis_root);
+        let context = ForkContext::new::<Mainnet>(&chain_config, last_fork_slot, genesis_root);
 
         // Before: next fork exists (BPO at epoch 50)
         let bpo_50_digest = misc::compute_fork_digest(&chain_config, genesis_root, 50);
         assert_eq!(context.next_fork_digest(), bpo_50_digest);
 
         // Simulate runtime transitions to the last BPO fork (epoch 100)
-        context.update_current_fork(); // epoch 7 → 50
+        context.update_current_fork(); // last regular fork → 50
         context.update_current_fork(); // epoch 50 → 100
 
         // After: no next fork — must return zero bytes per spec
