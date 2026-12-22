@@ -56,7 +56,7 @@ pub fn core_topics_to_subscribe(
     ];
 
     // PQ removes aggregation, and voluntary exits are execution layer requests.
-    if current_phase < Phase::Pq {
+    if current_phase < Phase::Izar {
         topics.push(GossipKind::BeaconAggregateAndProof);
         topics.push(GossipKind::VoluntaryExit);
     }
@@ -71,7 +71,7 @@ pub fn core_topics_to_subscribe(
     }
 
     // PQ removes sync committees and with them the light client protocol.
-    if (Phase::Altair..Phase::Pq).contains(&current_phase) {
+    if (Phase::Altair..Phase::Izar).contains(&current_phase) {
         topics.push(GossipKind::SignedContributionAndProof);
 
         if opts.subscribe_all_subnets {
@@ -86,7 +86,7 @@ pub fn core_topics_to_subscribe(
         }
     }
 
-    if (Phase::Capella..Phase::Pq).contains(&current_phase) {
+    if (Phase::Capella..Phase::Izar).contains(&current_phase) {
         topics.push(GossipKind::BlsToExecutionChange);
     }
 
@@ -122,7 +122,7 @@ pub fn is_fork_non_core_topic(topic: &GossipTopic, phase: Phase) -> bool {
         // Node may be aggregator of attestation and sync_committee_message topics for all known
         // forks
         GossipKind::Attestation(_) => true,
-        GossipKind::SyncCommitteeMessage(_) => phase < Phase::Pq,
+        GossipKind::SyncCommitteeMessage(_) => phase < Phase::Izar,
         // All these topics are core-only
         GossipKind::BeaconBlock
         | GossipKind::BeaconAggregateAndProof
@@ -623,7 +623,7 @@ mod tests {
         let mut topic_config = get_topic_config(HashSet::new());
         topic_config.enable_light_client_server = true;
         topic_config.subscribe_all_subnets = true;
-        let topics = core_topics_to_subscribe(&config, Phase::Pq, &topic_config);
+        let topics = core_topics_to_subscribe(&config, Phase::Izar, &topic_config);
 
         for removed_topic in [
             GossipKind::BeaconAggregateAndProof,

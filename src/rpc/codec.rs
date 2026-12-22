@@ -34,12 +34,12 @@ use types::{
         DataColumnSidecar as GloasDataColumnSidecar, SignedBeaconBlock as GloasSignedBeaconBlock,
     },
     heze::containers::SignedBeaconBlock as HezeSignedBeaconBlock,
+    izar::containers::{
+        SignedBeaconBlock as IzarSignedBeaconBlock,
+        SignedExecutionPayloadEnvelope as IzarSignedExecutionPayloadEnvelope,
+    },
     nonstandard::Phase,
     phase0::{containers::SignedBeaconBlock as Phase0SignedBeaconBlock, primitives::ForkDigest},
-    pq::containers::{
-        SignedBeaconBlock as PqSignedBeaconBlock,
-        SignedExecutionPayloadEnvelope as PqSignedExecutionPayloadEnvelope,
-    },
     preset::Preset,
 };
 
@@ -761,7 +761,7 @@ fn handle_rpc_response<P: Preset>(
                 | Phase::Fulu
                 | Phase::Gloas
                 | Phase::Heze
-                | Phase::Pq,
+                | Phase::Izar,
             ) => Ok(Some(RpcSuccessResponse::BlobsByRange(Arc::new(
                 BlobSidecar::from_ssz_default(decoded_buffer)?,
             )))),
@@ -786,7 +786,7 @@ fn handle_rpc_response<P: Preset>(
                 | Phase::Fulu
                 | Phase::Gloas
                 | Phase::Heze
-                | Phase::Pq,
+                | Phase::Izar,
             ) => Ok(Some(RpcSuccessResponse::BlobsByRoot(Arc::new(
                 BlobSidecar::from_ssz_default(decoded_buffer)?,
             )))),
@@ -805,7 +805,7 @@ fn handle_rpc_response<P: Preset>(
             )),
         },
         SupportedProtocol::DataColumnsByRootV1 => match fork_name {
-            Some(Phase::Gloas | Phase::Heze | Phase::Pq) => {
+            Some(Phase::Gloas | Phase::Heze | Phase::Izar) => {
                 Ok(Some(RpcSuccessResponse::DataColumnsByRoot(Arc::new(
                     GloasDataColumnSidecar::from_ssz_default(decoded_buffer)?.into(),
                 ))))
@@ -833,7 +833,7 @@ fn handle_rpc_response<P: Preset>(
             )),
         },
         SupportedProtocol::DataColumnsByRangeV1 => match fork_name {
-            Some(Phase::Gloas | Phase::Heze | Phase::Pq) => {
+            Some(Phase::Gloas | Phase::Heze | Phase::Izar) => {
                 Ok(Some(RpcSuccessResponse::DataColumnsByRange(Arc::new(
                     GloasDataColumnSidecar::from_ssz_default(decoded_buffer)?.into(),
                 ))))
@@ -866,9 +866,9 @@ fn handle_rpc_response<P: Preset>(
                     SignedExecutionPayloadEnvelope::from_ssz_default(decoded_buffer)?,
                 )),
             )),
-            Some(Phase::Pq) => Ok(Some(RpcSuccessResponse::ExecutionPayloadEnvelopesByRange(
-                Arc::new(SignedExecutionPayloadEnvelope::Pq(
-                    PqSignedExecutionPayloadEnvelope::from_ssz_default(decoded_buffer)?,
+            Some(Phase::Izar) => Ok(Some(RpcSuccessResponse::ExecutionPayloadEnvelopesByRange(
+                Arc::new(SignedExecutionPayloadEnvelope::Izar(
+                    IzarSignedExecutionPayloadEnvelope::from_ssz_default(decoded_buffer)?,
                 )),
             ))),
             Some(
@@ -897,9 +897,9 @@ fn handle_rpc_response<P: Preset>(
                     SignedExecutionPayloadEnvelope::from_ssz_default(decoded_buffer)?,
                 )),
             )),
-            Some(Phase::Pq) => Ok(Some(RpcSuccessResponse::ExecutionPayloadEnvelopesByRoot(
-                Arc::new(SignedExecutionPayloadEnvelope::Pq(
-                    PqSignedExecutionPayloadEnvelope::from_ssz_default(decoded_buffer)?,
+            Some(Phase::Izar) => Ok(Some(RpcSuccessResponse::ExecutionPayloadEnvelopesByRoot(
+                Arc::new(SignedExecutionPayloadEnvelope::Izar(
+                    IzarSignedExecutionPayloadEnvelope::from_ssz_default(decoded_buffer)?,
                 )),
             ))),
             Some(
@@ -929,7 +929,7 @@ fn handle_rpc_response<P: Preset>(
             MetaData::V1(MetaDataV1::from_ssz_default(decoded_buffer)?),
         )))),
         SupportedProtocol::LightClientBootstrapV1 => match fork_name {
-            Some(Phase::Phase0 | Phase::Pq) => Err(RPCError::ErrorResponse(
+            Some(Phase::Phase0 | Phase::Izar) => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
                 format!("light_client_bootstrap topic invalid for given fork {fork_name:?}",),
             )),
@@ -974,7 +974,7 @@ fn handle_rpc_response<P: Preset>(
             )),
         },
         SupportedProtocol::LightClientOptimisticUpdateV1 => match fork_name {
-            Some(Phase::Phase0 | Phase::Pq) => Err(RPCError::ErrorResponse(
+            Some(Phase::Phase0 | Phase::Izar) => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
                 format!(
                     "light_client_optimistic_update topic invalid for given fork {fork_name:?}",
@@ -1023,7 +1023,7 @@ fn handle_rpc_response<P: Preset>(
             )),
         },
         SupportedProtocol::LightClientFinalityUpdateV1 => match fork_name {
-            Some(Phase::Phase0 | Phase::Pq) => Err(RPCError::ErrorResponse(
+            Some(Phase::Phase0 | Phase::Izar) => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
                 format!("light_client_finality_update topic invalid for given fork {fork_name:?}",),
             )),
@@ -1070,7 +1070,7 @@ fn handle_rpc_response<P: Preset>(
             )),
         },
         SupportedProtocol::LightClientUpdatesByRangeV1 => match fork_name {
-            Some(Phase::Phase0 | Phase::Pq) => Err(RPCError::ErrorResponse(
+            Some(Phase::Phase0 | Phase::Izar) => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
                 format!("light_client_updates topic invalid for given fork {fork_name:?}",),
             )),
@@ -1164,8 +1164,8 @@ fn handle_rpc_response<P: Preset>(
             Some(Phase::Heze) => Ok(Some(RpcSuccessResponse::BlocksByRange(Arc::new(
                 SignedBeaconBlock::Heze(HezeSignedBeaconBlock::from_ssz_default(decoded_buffer)?),
             )))),
-            Some(Phase::Pq) => Ok(Some(RpcSuccessResponse::BlocksByRange(Arc::new(
-                SignedBeaconBlock::Pq(PqSignedBeaconBlock::from_ssz_default(decoded_buffer)?),
+            Some(Phase::Izar) => Ok(Some(RpcSuccessResponse::BlocksByRange(Arc::new(
+                SignedBeaconBlock::Izar(IzarSignedBeaconBlock::from_ssz_default(decoded_buffer)?),
             )))),
             None => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
@@ -1213,8 +1213,8 @@ fn handle_rpc_response<P: Preset>(
             Some(Phase::Heze) => Ok(Some(RpcSuccessResponse::BlocksByRoot(Arc::new(
                 SignedBeaconBlock::Heze(HezeSignedBeaconBlock::from_ssz_default(decoded_buffer)?),
             )))),
-            Some(Phase::Pq) => Ok(Some(RpcSuccessResponse::BlocksByRoot(Arc::new(
-                SignedBeaconBlock::Pq(PqSignedBeaconBlock::from_ssz_default(decoded_buffer)?),
+            Some(Phase::Izar) => Ok(Some(RpcSuccessResponse::BlocksByRoot(Arc::new(
+                SignedBeaconBlock::Izar(IzarSignedBeaconBlock::from_ssz_default(decoded_buffer)?),
             )))),
             None => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
@@ -2178,7 +2178,7 @@ mod tests {
 
     #[test]
     fn test_encode_then_decode_metadata_v4() {
-        let config = Arc::new(Config::mainnet().start_and_stay_in(Phase::Pq));
+        let config = Arc::new(Config::mainnet().start_and_stay_in(Phase::Izar));
 
         // The node keeps its metadata as V3.
         for message in [metadata_v3(&config), metadata_v4(&config)] {
@@ -2187,7 +2187,7 @@ mod tests {
                     &config,
                     SupportedProtocol::MetaDataV4,
                     RpcResponse::Success(RpcSuccessResponse::MetaData(message)),
-                    Phase::Pq,
+                    Phase::Izar,
                 ),
                 Ok(Some(RpcSuccessResponse::MetaData(metadata_v4(&config))))
             );
@@ -2198,7 +2198,7 @@ mod tests {
                 &config,
                 SupportedProtocol::MetaDataV3,
                 RpcResponse::Success(RpcSuccessResponse::MetaData(metadata_v4(&config))),
-                Phase::Pq,
+                Phase::Izar,
             ),
             Ok(Some(RpcSuccessResponse::MetaData(metadata_v3(&config))))
         );
@@ -2403,7 +2403,7 @@ mod tests {
         let config = Arc::new(Config::mainnet().rapid_upgrade());
 
         // `rapid_upgrade` does not schedule PQ.
-        let phases = || enum_iterator::all::<Phase>().filter(|phase| *phase != Phase::Pq);
+        let phases = || enum_iterator::all::<Phase>().filter(|phase| *phase != Phase::Izar);
 
         let requests: &[RequestType<Mainnet>] = &[
             RequestType::Ping(ping_message()),

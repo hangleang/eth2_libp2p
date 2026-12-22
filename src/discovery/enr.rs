@@ -289,7 +289,7 @@ pub fn build_enr(
 
     // set the "syncnets" field on our ENR
     // PQ has no sync committees.
-    if phase < Phase::Pq {
+    if phase < Phase::Izar {
         let bitfield = EnrSyncCommitteeBitfield::default();
 
         builder.add_value::<Bytes>(SYNC_COMMITTEE_BITFIELD_ENR_KEY, &bitfield.to_ssz()?.into());
@@ -441,7 +441,7 @@ mod test {
     fn pq_enr_has_no_syncnets() {
         let chain_config = make_fulu_config();
         let (enr, _key) =
-            build_enr_with_config(&chain_config, NetworkConfig::default(), Phase::Pq, 4);
+            build_enr_with_config(&chain_config, NetworkConfig::default(), Phase::Izar, 4);
 
         enr.attestation_bitfield().unwrap();
         assert!(enr.get_raw_rlp(SYNC_COMMITTEE_BITFIELD_ENR_KEY).is_none());

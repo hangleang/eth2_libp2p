@@ -123,10 +123,10 @@ impl<P: Preset> PeerScoreSettings<P> {
             topic.hash()
         };
 
-        let is_pq = self.is_pq(current_slot);
+        let is_izar = self.is_izar(current_slot);
 
         //first all fixed topics
-        if !is_pq {
+        if !is_izar {
             params.topics.insert(
                 get_hash(GossipKind::VoluntaryExit),
                 Self::get_topic_params(
@@ -167,7 +167,7 @@ impl<P: Preset> PeerScoreSettings<P> {
             .topics
             .insert(get_hash(GossipKind::BeaconBlock), beacon_block_params);
 
-        if !is_pq {
+        if !is_izar {
             params.topics.insert(
                 get_hash(GossipKind::BeaconAggregateAndProof),
                 beacon_aggregate_proof_params,
@@ -192,7 +192,7 @@ impl<P: Preset> PeerScoreSettings<P> {
         let attestation_subnet_count = self.attestation_subnet_count(current_slot);
 
         // Only the attesting set attests in PQ.
-        let attesters = if self.is_pq(current_slot) {
+        let attesters = if self.is_izar(current_slot) {
             active_validators.min(
                 self.chain_config
                     .core_size
@@ -262,8 +262,8 @@ impl<P: Preset> PeerScoreSettings<P> {
             .get()
     }
 
-    fn is_pq(&self, slot: Slot) -> bool {
-        self.chain_config.phase_at_slot::<P>(slot) >= Phase::Pq
+    fn is_izar(&self, slot: Slot) -> bool {
+        self.chain_config.phase_at_slot::<P>(slot) >= Phase::Izar
     }
 
     fn score_parameter_decay_with_base(
@@ -423,7 +423,8 @@ mod tests {
         assert_eq!(subnets, 64);
         assert_eq!(scored.len(), 4);
 
-        let (subnets, scored) = scored_topics(ChainConfig::minimal().start_and_stay_in(Phase::Pq));
+        let (subnets, scored) =
+            scored_topics(ChainConfig::minimal().start_and_stay_in(Phase::Izar));
 
         assert_eq!(subnets, 1);
         assert_eq!(scored, [GossipKind::Attestation(0)]);

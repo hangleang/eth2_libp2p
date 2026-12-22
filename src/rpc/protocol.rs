@@ -136,7 +136,7 @@ fn rpc_light_client_updates_by_range_limits_by_fork<P: Preset>(current_fork: Pha
         | Phase::Fulu
         | Phase::Gloas
         | Phase::Heze
-        | Phase::Pq => RpcLimits::new(
+        | Phase::Izar => RpcLimits::new(
             altair_fixed_len,
             altair_fixed_len + P::MaxExtraDataBytes::USIZE * u8::SIZE.get(),
         ),
@@ -155,7 +155,7 @@ fn rpc_light_client_finality_update_limits_by_fork<P: Preset>(current_fork: Phas
         | Phase::Fulu
         | Phase::Gloas
         | Phase::Heze
-        | Phase::Pq => RpcLimits::new(
+        | Phase::Izar => RpcLimits::new(
             altair_fixed_len,
             altair_fixed_len + P::MaxExtraDataBytes::USIZE * u8::SIZE.get(),
         ),
@@ -174,7 +174,7 @@ fn rpc_light_client_optimistic_update_limits_by_fork<P: Preset>(current_fork: Ph
         | Phase::Fulu
         | Phase::Gloas
         | Phase::Heze
-        | Phase::Pq => RpcLimits::new(
+        | Phase::Izar => RpcLimits::new(
             altair_fixed_len,
             altair_fixed_len + P::MaxExtraDataBytes::USIZE * u8::SIZE.get(),
         ),
@@ -193,7 +193,7 @@ fn rpc_light_client_bootstrap_limits_by_fork<P: Preset>(current_fork: Phase) -> 
         | Phase::Fulu
         | Phase::Gloas
         | Phase::Heze
-        | Phase::Pq => RpcLimits::new(
+        | Phase::Izar => RpcLimits::new(
             altair_fixed_len,
             altair_fixed_len + P::MaxExtraDataBytes::USIZE * u8::SIZE.get(),
         ),
@@ -395,7 +395,7 @@ impl SupportedProtocol {
             ProtocolId::new(Self::BlocksByRootV1, Encoding::SSZSnappy),
             ProtocolId::new(Self::PingV1, Encoding::SSZSnappy),
         ];
-        if fork_context.fork_exists(Phase::Pq) {
+        if fork_context.fork_exists(Phase::Izar) {
             supported.push(ProtocolId::new(Self::MetaDataV4, Encoding::SSZSnappy));
         }
         if fork_context.chain_config().is_peerdas_scheduled() {
@@ -1249,7 +1249,7 @@ mod tests {
                 fork_context.fork_exists(Phase::Gloas)
             }
 
-            MetaDataV4 => fork_context.fork_exists(Phase::Pq),
+            MetaDataV4 => fork_context.fork_exists(Phase::Izar),
 
             // Light client protocols are not in currently_supported()
             LightClientBootstrapV1

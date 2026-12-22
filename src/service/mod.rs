@@ -970,7 +970,7 @@ impl<P: Preset> Network<P> {
             }
         }
 
-        if let PubsubMessage::PqSingleAttestation(subnet_id, attestation) = message {
+        if let PubsubMessage::IzarSingleAttestation(subnet_id, attestation) = message {
             pq_telemetry::attestation_published(topic, attestation, *subnet_id, invoked, result);
         }
     }
@@ -1321,7 +1321,7 @@ impl<P: Preset> Network<P> {
     /// Updates the local ENR's "eth2" field with the latest EnrForkId.
     pub fn update_fork_version(&mut self, enr_fork_id: EnrForkId) {
         // PQ has no sync committees.
-        if self.fork_context.current_fork_name() >= Phase::Pq
+        if self.fork_context.current_fork_name() >= Phase::Izar
             && let Err(e) = self.discovery_mut().remove_enr_syncnets()
         {
             exception!(error = ?e, "Could not remove syncnets from ENR");
@@ -1399,7 +1399,7 @@ impl<P: Preset> Network<P> {
 
     /// Sends a METADATA request to a peer.
     fn send_meta_data_request(&mut self, peer_id: PeerId) {
-        let event = if self.fork_context.current_fork_name() >= Phase::Pq {
+        let event = if self.fork_context.current_fork_name() >= Phase::Izar {
             RequestType::MetaData(MetadataRequest::new_v4())
         } else if self.network_globals.config.is_peerdas_scheduled() {
             // Nodes with higher custody will probably start advertising it

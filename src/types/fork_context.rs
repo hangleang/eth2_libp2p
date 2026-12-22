@@ -281,7 +281,7 @@ mod tests {
         let genesis_root = H256::zero();
         // Start at the last regular fork, which `rapid_upgrade` schedules before the BPO forks.
         // It does not schedule PQ.
-        let last_phase = Phase::Pq.previous().expect("PQ is not the first phase");
+        let last_phase = Phase::Izar.previous().expect("PQ is not the first phase");
         let last_fork_slot =
             misc::compute_start_slot_at_epoch::<Mainnet>(chain_config.fork_epoch(last_phase) + 1)
                 .saturating_sub(1);
