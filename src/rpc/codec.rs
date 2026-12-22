@@ -22,7 +22,7 @@ use types::{
     capella::containers::SignedBeaconBlock as CapellaSignedBeaconBlock,
     combined::{
         LightClientBootstrap, LightClientFinalityUpdate, LightClientOptimisticUpdate,
-        LightClientUpdate, SignedBeaconBlock,
+        LightClientUpdate, SignedBeaconBlock, SignedExecutionPayloadEnvelope,
     },
     config::Config as ChainConfig,
     deneb::containers::{BlobSidecar, SignedBeaconBlock as DenebSignedBeaconBlock},
@@ -32,8 +32,8 @@ use types::{
     },
     gloas::containers::{
         DataColumnSidecar as GloasDataColumnSidecar, SignedBeaconBlock as GloasSignedBeaconBlock,
-        SignedExecutionPayloadEnvelope,
     },
+    heze::containers::SignedBeaconBlock as HezeSignedBeaconBlock,
     nonstandard::Phase,
     phase0::{containers::SignedBeaconBlock as Phase0SignedBeaconBlock, primitives::ForkDigest},
     preset::Preset,
@@ -736,7 +736,7 @@ fn handle_rpc_response<P: Preset>(
             SignedBeaconBlock::Phase0(Phase0SignedBeaconBlock::from_ssz_default(decoded_buffer)?),
         )))),
         SupportedProtocol::BlobsByRangeV1 => match fork_name {
-            Some(Phase::Deneb | Phase::Electra | Phase::Fulu | Phase::Gloas) => {
+            Some(Phase::Deneb | Phase::Electra | Phase::Fulu | Phase::Gloas | Phase::Heze) => {
                 Ok(Some(RpcSuccessResponse::BlobsByRange(Arc::new(
                     BlobSidecar::from_ssz_default(decoded_buffer)?,
                 ))))
@@ -756,7 +756,7 @@ fn handle_rpc_response<P: Preset>(
             )),
         },
         SupportedProtocol::BlobsByRootV1 => match fork_name {
-            Some(Phase::Deneb | Phase::Electra | Phase::Fulu | Phase::Gloas) => {
+            Some(Phase::Deneb | Phase::Electra | Phase::Fulu | Phase::Gloas | Phase::Heze) => {
                 Ok(Some(RpcSuccessResponse::BlobsByRoot(Arc::new(
                     BlobSidecar::from_ssz_default(decoded_buffer)?,
                 ))))
@@ -776,9 +776,9 @@ fn handle_rpc_response<P: Preset>(
             )),
         },
         SupportedProtocol::DataColumnsByRootV1 => match fork_name {
-            Some(Phase::Gloas) => Ok(Some(RpcSuccessResponse::DataColumnsByRoot(Arc::new(
-                GloasDataColumnSidecar::from_ssz_default(decoded_buffer)?.into(),
-            )))),
+            Some(Phase::Gloas | Phase::Heze) => Ok(Some(RpcSuccessResponse::DataColumnsByRoot(
+                Arc::new(GloasDataColumnSidecar::from_ssz_default(decoded_buffer)?.into()),
+            ))),
             Some(Phase::Fulu) => Ok(Some(RpcSuccessResponse::DataColumnsByRoot(Arc::new(
                 FuluDataColumnSidecar::from_ssz_default(decoded_buffer)?.into(),
             )))),
@@ -802,9 +802,9 @@ fn handle_rpc_response<P: Preset>(
             )),
         },
         SupportedProtocol::DataColumnsByRangeV1 => match fork_name {
-            Some(Phase::Gloas) => Ok(Some(RpcSuccessResponse::DataColumnsByRange(Arc::new(
-                GloasDataColumnSidecar::from_ssz_default(decoded_buffer)?.into(),
-            )))),
+            Some(Phase::Gloas | Phase::Heze) => Ok(Some(RpcSuccessResponse::DataColumnsByRange(
+                Arc::new(GloasDataColumnSidecar::from_ssz_default(decoded_buffer)?.into()),
+            ))),
             Some(Phase::Fulu) => Ok(Some(RpcSuccessResponse::DataColumnsByRange(Arc::new(
                 FuluDataColumnSidecar::from_ssz_default(decoded_buffer)?.into(),
             )))),
@@ -828,11 +828,11 @@ fn handle_rpc_response<P: Preset>(
             )),
         },
         SupportedProtocol::ExecutionPayloadEnvelopesByRangeV1 => match fork_name {
-            Some(Phase::Gloas) => Ok(Some(RpcSuccessResponse::ExecutionPayloadEnvelopesByRange(
-                Arc::new(SignedExecutionPayloadEnvelope::from_ssz_default(
-                    decoded_buffer,
-                )?),
-            ))),
+            Some(Phase::Gloas | Phase::Heze) => Ok(Some(
+                RpcSuccessResponse::ExecutionPayloadEnvelopesByRange(Arc::new(
+                    SignedExecutionPayloadEnvelope::from_ssz_default(decoded_buffer)?,
+                )),
+            )),
             Some(
                 Phase::Phase0
                 | Phase::Altair
@@ -854,11 +854,11 @@ fn handle_rpc_response<P: Preset>(
             )),
         },
         SupportedProtocol::ExecutionPayloadEnvelopesByRootV1 => match fork_name {
-            Some(Phase::Gloas) => Ok(Some(RpcSuccessResponse::ExecutionPayloadEnvelopesByRoot(
-                Arc::new(SignedExecutionPayloadEnvelope::from_ssz_default(
-                    decoded_buffer,
-                )?),
-            ))),
+            Some(Phase::Gloas | Phase::Heze) => Ok(Some(
+                RpcSuccessResponse::ExecutionPayloadEnvelopesByRoot(Arc::new(
+                    SignedExecutionPayloadEnvelope::from_ssz_default(decoded_buffer)?,
+                )),
+            )),
             Some(
                 Phase::Phase0
                 | Phase::Altair
@@ -917,7 +917,7 @@ fn handle_rpc_response<P: Preset>(
                     .map(LightClientBootstrap::Fulu)
                     .map(Arc::new)?,
             ))),
-            Some(Phase::Gloas) => Ok(Some(RpcSuccessResponse::LightClientBootstrap(
+            Some(Phase::Gloas | Phase::Heze) => Ok(Some(RpcSuccessResponse::LightClientBootstrap(
                 SszReadDefault::from_ssz_default(decoded_buffer)
                     .map(LightClientBootstrap::Gloas)
                     .map(Arc::new)?,
@@ -964,11 +964,13 @@ fn handle_rpc_response<P: Preset>(
                     .map(LightClientOptimisticUpdate::Fulu)
                     .map(Arc::new)?,
             ))),
-            Some(Phase::Gloas) => Ok(Some(RpcSuccessResponse::LightClientOptimisticUpdate(
-                SszReadDefault::from_ssz_default(decoded_buffer)
-                    .map(LightClientOptimisticUpdate::Gloas)
-                    .map(Arc::new)?,
-            ))),
+            Some(Phase::Gloas | Phase::Heze) => {
+                Ok(Some(RpcSuccessResponse::LightClientOptimisticUpdate(
+                    SszReadDefault::from_ssz_default(decoded_buffer)
+                        .map(LightClientOptimisticUpdate::Gloas)
+                        .map(Arc::new)?,
+                )))
+            }
             None => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
                 format!(
@@ -1009,11 +1011,13 @@ fn handle_rpc_response<P: Preset>(
                     .map(LightClientFinalityUpdate::Fulu)
                     .map(Arc::new)?,
             ))),
-            Some(Phase::Gloas) => Ok(Some(RpcSuccessResponse::LightClientFinalityUpdate(
-                SszReadDefault::from_ssz_default(decoded_buffer)
-                    .map(LightClientFinalityUpdate::Gloas)
-                    .map(Arc::new)?,
-            ))),
+            Some(Phase::Gloas | Phase::Heze) => {
+                Ok(Some(RpcSuccessResponse::LightClientFinalityUpdate(
+                    SszReadDefault::from_ssz_default(decoded_buffer)
+                        .map(LightClientFinalityUpdate::Gloas)
+                        .map(Arc::new)?,
+                )))
+            }
             None => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
                 format!(
@@ -1054,11 +1058,13 @@ fn handle_rpc_response<P: Preset>(
                     .map(LightClientUpdate::Fulu)
                     .map(Arc::new)?,
             ))),
-            Some(Phase::Gloas) => Ok(Some(RpcSuccessResponse::LightClientUpdatesByRange(
-                SszReadDefault::from_ssz_default(decoded_buffer)
-                    .map(LightClientUpdate::Gloas)
-                    .map(Arc::new)?,
-            ))),
+            Some(Phase::Gloas | Phase::Heze) => {
+                Ok(Some(RpcSuccessResponse::LightClientUpdatesByRange(
+                    SszReadDefault::from_ssz_default(decoded_buffer)
+                        .map(LightClientUpdate::Gloas)
+                        .map(Arc::new)?,
+                )))
+            }
             None => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
                 format!(
@@ -1109,6 +1115,9 @@ fn handle_rpc_response<P: Preset>(
             Some(Phase::Gloas) => Ok(Some(RpcSuccessResponse::BlocksByRange(Arc::new(
                 SignedBeaconBlock::Gloas(GloasSignedBeaconBlock::from_ssz_default(decoded_buffer)?),
             )))),
+            Some(Phase::Heze) => Ok(Some(RpcSuccessResponse::BlocksByRange(Arc::new(
+                SignedBeaconBlock::Heze(HezeSignedBeaconBlock::from_ssz_default(decoded_buffer)?),
+            )))),
             None => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,
                 format!(
@@ -1151,6 +1160,9 @@ fn handle_rpc_response<P: Preset>(
             )))),
             Some(Phase::Gloas) => Ok(Some(RpcSuccessResponse::BlocksByRoot(Arc::new(
                 SignedBeaconBlock::Gloas(GloasSignedBeaconBlock::from_ssz_default(decoded_buffer)?),
+            )))),
+            Some(Phase::Heze) => Ok(Some(RpcSuccessResponse::BlocksByRoot(Arc::new(
+                SignedBeaconBlock::Heze(HezeSignedBeaconBlock::from_ssz_default(decoded_buffer)?),
             )))),
             None => Err(RPCError::ErrorResponse(
                 RpcErrorResponse::InvalidRequest,

@@ -19,6 +19,7 @@ use types::{
     combined::{
         Attestation, AttesterSlashing, DataColumnSidecar, LightClientFinalityUpdate,
         LightClientOptimisticUpdate, SignedAggregateAndProof, SignedBeaconBlock,
+        SignedExecutionPayloadEnvelope,
     },
     deneb::containers::SignedBeaconBlock as DenebBeaconBlock,
     electra::containers::{
@@ -33,8 +34,9 @@ use types::{
         AttesterSlashing as GloasAttesterSlashing, DataColumnSidecar as GloasDataColumnSidecar,
         PayloadAttestationMessage, SignedAggregateAndProof as GloasSignedAggregateAndProof,
         SignedBeaconBlock as GloasSignedBeaconBlock, SignedExecutionPayloadBid,
-        SignedExecutionPayloadEnvelope, SignedProposerPreferences,
+        SignedProposerPreferences,
     },
+    heze::containers::SignedBeaconBlock as HezeSignedBeaconBlock,
     nonstandard::Phase,
     phase0::{
         containers::{
@@ -224,7 +226,7 @@ impl<P: Preset> PubsubMessage<P> {
                                         .map_err(|e| format!("{:?}", e))?,
                                 )
                             }
-                            Some(Phase::Gloas) => SignedAggregateAndProof::Gloas(
+                            Some(Phase::Gloas | Phase::Heze) => SignedAggregateAndProof::Gloas(
                                 GloasSignedAggregateAndProof::from_ssz_default(data)
                                     .map_err(|e| format!("{:?}", e))?,
                             ),
@@ -256,7 +258,8 @@ impl<P: Preset> PubsubMessage<P> {
                                     Arc::new(attestation),
                                 ))
                             }
-                            Some(Phase::Electra) | Some(Phase::Fulu) | Some(Phase::Gloas) => {
+                            Some(Phase::Electra) | Some(Phase::Fulu) | Some(Phase::Gloas)
+                            | Some(Phase::Heze) => {
                                 let single_attestation = SingleAttestation::from_ssz_default(data)
                                     .map_err(|e| format!("{:?}", e))?;
 
@@ -309,6 +312,10 @@ impl<P: Preset> PubsubMessage<P> {
                                 GloasSignedBeaconBlock::from_ssz_default(data)
                                     .map_err(|e| format!("{:?}", e))?,
                             ),
+                            Some(Phase::Heze) => SignedBeaconBlock::Heze(
+                                HezeSignedBeaconBlock::from_ssz_default(data)
+                                    .map_err(|e| format!("{:?}", e))?,
+                            ),
                             None => {
                                 return Err(format!(
                                     "Unknown gossipsub fork digest: {:?}",
@@ -320,7 +327,7 @@ impl<P: Preset> PubsubMessage<P> {
                     }
                     GossipKind::DataColumnSidecar(subnet_id) => {
                         match fork_context.get_fork_from_context_bytes(gossip_topic.fork_digest) {
-                            Some(Phase::Gloas) => {
+                            Some(Phase::Gloas | Phase::Heze) => {
                                 ensure_max_message_size(
                                     "DataColumnSidecar",
                                     "MAX_DATA_COLUMN_SIDECAR_SIZE",
@@ -411,7 +418,7 @@ impl<P: Preset> PubsubMessage<P> {
                             // [Modified in Gloas:EIP7688] Gloas and Electra produce the same
                             // SSZ bytes but different hash tree roots, so the variant must be
                             // chosen by fork.
-                            Some(Phase::Gloas) => AttesterSlashing::Gloas(
+                            Some(Phase::Gloas | Phase::Heze) => AttesterSlashing::Gloas(
                                 GloasAttesterSlashing::from_ssz_default(data)
                                     .map_err(|e| format!("{:?}", e))?,
                             ),
@@ -480,10 +487,12 @@ impl<P: Preset> PubsubMessage<P> {
                                 .map(LightClientFinalityUpdate::Fulu)
                                 .map_err(|e| format!("{:?}", e))?
                                 .into(),
-                            Some(Phase::Gloas) => SszReadDefault::from_ssz_default(data)
-                                .map(LightClientFinalityUpdate::Gloas)
-                                .map_err(|e| format!("{:?}", e))?
-                                .into(),
+                            Some(Phase::Gloas | Phase::Heze) => {
+                                SszReadDefault::from_ssz_default(data)
+                                    .map(LightClientFinalityUpdate::Gloas)
+                                    .map_err(|e| format!("{:?}", e))?
+                                    .into()
+                            }
                             None => {
                                 return Err(format!(
                                     "light_client_finality_update topic invalid for given fork digest {:?}",
@@ -523,9 +532,11 @@ impl<P: Preset> PubsubMessage<P> {
                             Some(Phase::Fulu) => SszReadDefault::from_ssz_default(data)
                                 .map(LightClientOptimisticUpdate::Fulu)
                                 .map_err(|e| format!("{:?}", e))?,
-                            Some(Phase::Gloas) => SszReadDefault::from_ssz_default(data)
-                                .map(LightClientOptimisticUpdate::Gloas)
-                                .map_err(|e| format!("{:?}", e))?,
+                            Some(Phase::Gloas | Phase::Heze) => {
+                                SszReadDefault::from_ssz_default(data)
+                                    .map(LightClientOptimisticUpdate::Gloas)
+                                    .map_err(|e| format!("{:?}", e))?
+                            }
                             None => {
                                 return Err(format!(
                                     "light_client_optimistic_update topic invalid for given fork digest {:?}",
@@ -540,7 +551,7 @@ impl<P: Preset> PubsubMessage<P> {
                     }
                     GossipKind::ExecutionPayloadBid => {
                         match fork_context.get_fork_from_context_bytes(gossip_topic.fork_digest) {
-                            Some(Phase::Gloas) => {
+                            Some(Phase::Gloas | Phase::Heze) => {
                                 let execution_payload_bid = Arc::new(
                                     SignedExecutionPayloadBid::from_ssz_default(data)
                                         .map_err(|e| format!("{:?}", e))?,
@@ -564,7 +575,7 @@ impl<P: Preset> PubsubMessage<P> {
                     }
                     GossipKind::ExecutionPayload => {
                         match fork_context.get_fork_from_context_bytes(gossip_topic.fork_digest) {
-                            Some(Phase::Gloas) => {
+                            Some(Phase::Gloas | Phase::Heze) => {
                                 let execution_payload_envelope = Arc::new(
                                     SignedExecutionPayloadEnvelope::from_ssz_default(data)
                                         .map_err(|e| format!("{:?}", e))?,
@@ -588,7 +599,7 @@ impl<P: Preset> PubsubMessage<P> {
                     }
                     GossipKind::PayloadAttestationMessage => {
                         match fork_context.get_fork_from_context_bytes(gossip_topic.fork_digest) {
-                            Some(Phase::Gloas) => {
+                            Some(Phase::Gloas | Phase::Heze) => {
                                 let payload_attestation = Arc::new(
                                     PayloadAttestationMessage::from_ssz_default(data)
                                         .map_err(|e| format!("{:?}", e))?,
@@ -614,7 +625,7 @@ impl<P: Preset> PubsubMessage<P> {
                     }
                     GossipKind::ProposerPreferences => {
                         match fork_context.get_fork_from_context_bytes(gossip_topic.fork_digest) {
-                            Some(Phase::Gloas) => {
+                            Some(Phase::Gloas | Phase::Heze) => {
                                 let signed_proposer_preferences =
                                     SignedProposerPreferences::from_ssz_default(data)
                                         .map_err(|e| format!("{:?}", e))?;
@@ -759,7 +770,8 @@ impl<P: Preset> std::fmt::Display for PubsubMessage<P> {
                 write!(
                     f,
                     "Execution Payload: slot: {}, beacon_block_root: {:?}",
-                    data.message.payload.slot_number, data.message.beacon_block_root
+                    data.slot(),
+                    data.block_root()
                 )
             }
             PubsubMessage::PayloadAttestationMessage(data) => {
